@@ -38,10 +38,6 @@ export default function LoginPage() {
                   Create an account
                 </Link>
               </p>
-
-              <p className="mono mt-6 rounded-xl bg-[#F1F0EB] px-3.5 py-2.5 text-center text-[12px] text-[#5C6070]">
-                Demo · demo@local.test / password123
-              </p>
             </div>
           </div>
 

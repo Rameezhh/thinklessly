@@ -5,6 +5,8 @@ import { server as wisp, logging } from "@mercuryworkshop/wisp-js/server";
 import ipaddr from "ipaddr.js";
 
 const port = Number(process.env.WISP_PORT ?? 4002);
+const host = process.env.WISP_HOST ?? "127.0.0.1";
+const allowPrivate = process.env.WISP_ALLOW_PRIVATE === "true";
 
 const BLOCKED_RANGES = new Set([
   "unspecified",
@@ -32,6 +34,7 @@ function normalizeAddress(value: string): ipaddr.IPv4 | ipaddr.IPv6 | null {
 }
 
 function isBlocked(address: string): boolean {
+  if (allowPrivate) return false;
   const parsed = normalizeAddress(address);
   if (!parsed) return true;
   if (parsed.kind() === "ipv4") {
@@ -63,10 +66,10 @@ logging.set_level(process.env.WISP_DEBUG === "1" ? logging.DEBUG : logging.WARN)
 Object.assign(wisp.options, {
   allow_udp_streams: false,
   allow_tcp_streams: true,
-  allow_direct_ip: false,
-  allow_private_ips: false,
-  allow_loopback_ips: false,
-  hostname_blacklist: [/^localhost$/i, /\.local$/i, /\.internal$/i, /^metadata/i],
+  allow_direct_ip: allowPrivate,
+  allow_private_ips: allowPrivate,
+  allow_loopback_ips: allowPrivate,
+  hostname_blacklist: allowPrivate ? [/^metadata/i] : [/^localhost$/i, /\.local$/i, /\.internal$/i, /^metadata/i],
   port_blacklist: [25, 135, 137, 139, 445, 465, 587, 6379, 11211],
   stream_limit_total: 2048,
   stream_limit_per_host: 256,
@@ -90,8 +93,8 @@ server.on("upgrade", (request, socket, head) => {
   wisp.routeRequest(request, socket, head);
 });
 
-server.listen(port, "0.0.0.0", () => {
-  console.log(`[wisp] listening on 0.0.0.0:${port}`);
+server.listen(port, host, () => {
+  console.log(`[wisp] listening on ${host}:${port}${allowPrivate ? " (private targets allowed)" : ""}`);
 });
 
 function shutdown(): void {

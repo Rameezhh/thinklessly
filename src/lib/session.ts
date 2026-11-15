@@ -16,6 +16,12 @@ export type CurrentUser = {
   teamId: string;
   teamName: string;
   role: string;
+  isAdmin: boolean;
+  teamStatus: string;
+  allowAutomations: boolean;
+  allowApi: boolean;
+  allowScheduling: boolean;
+  allowRecording: boolean;
 };
 
 export async function getSession(): Promise<SessionPayload | null> {
@@ -54,6 +60,10 @@ export async function requireUser(): Promise<CurrentUser> {
     redirect("/login");
   }
 
+  if (membership.user.isSuspended) {
+    redirect("/login");
+  }
+
   return {
     id: membership.user.id,
     email: membership.user.email,
@@ -61,5 +71,19 @@ export async function requireUser(): Promise<CurrentUser> {
     teamId: membership.team.id,
     teamName: membership.team.name,
     role: membership.role,
+    isAdmin: membership.user.isAdmin,
+    teamStatus: membership.team.status,
+    allowAutomations: membership.team.allowAutomations,
+    allowApi: membership.team.allowApi,
+    allowScheduling: membership.team.allowScheduling,
+    allowRecording: membership.team.allowRecording,
   };
+}
+
+export async function requireAdmin(): Promise<CurrentUser> {
+  const user = await requireUser();
+  if (!user.isAdmin) {
+    redirect("/dashboard");
+  }
+  return user;
 }

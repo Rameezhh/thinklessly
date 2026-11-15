@@ -1,6 +1,7 @@
 import type { Page } from "playwright";
 import type { Step } from "@shared/definition";
 import {
+  CHALLENGE_SELECTORS,
   continueLabelsFor,
   humanCheckboxLabels,
   isDangerousLabel,
@@ -56,8 +57,7 @@ async function dismissPageInterstitial(page: Page, log: Log, stepId?: string): P
     .locator("body")
     .innerText({ timeout: 1500 })
     .catch(() => "");
-  if (!body || !PAGE_INTERSTITIAL.test(body)) return false;
-  if (looksLikeChallenge(body)) return false;
+  if (!body || (!PAGE_INTERSTITIAL.test(body) && !looksLikeChallenge(body))) return false;
 
   const labels = [
     ...continueLabelsFor("interstitial"),
@@ -95,6 +95,14 @@ async function dismissPageInterstitial(page: Page, log: Log, stepId?: string): P
   return true;
 }
 
+async function hasVisibleChallenge(page: Page): Promise<boolean> {
+  if (page.isClosed()) return false;
+  for (const selector of CHALLENGE_SELECTORS) {
+    if (await page.locator(selector).first().isVisible().catch(() => false)) return true;
+  }
+  return false;
+}
+
 /**
  * Best-effort removal of unexpected overlays, modals, cookie banners, region
  * prompts and interstitials. Real human/CAPTCHA checks are reported instead of
@@ -109,6 +117,7 @@ export async function dismissObstructions(
   if (page.isClosed()) return { dismissed: false };
 
   let dismissed = false;
+  let challenge: string | undefined;
 
   for (let pass = 0; pass < 5; pass += 1) {
     // Cookie/consent managers often render inside an iframe, so scan frames as
@@ -124,7 +133,12 @@ export async function dismissObstructions(
       if (!overlay) continue;
 
       const result = await dismissOverlay(page, overlay, log, stepId, options);
-      if (result.challenge) return { dismissed, challenge: result.challenge };
+      if (result.challenge) {
+        // Keep scanning: a safe "Continue shopping" gate may sit on top of the
+        // challenge. Only report the challenge after everything else failed.
+        challenge = challenge ?? result.challenge;
+        continue;
+      }
       if (!result.dismissed) continue;
 
       dismissed = true;
@@ -142,6 +156,10 @@ export async function dismissObstructions(
   // wrapped in an overlay). Click them so the run can continue past simple
   // bot-verification gates on any website.
   if (await dismissPageCheckboxes(page, log, stepId)) dismissed = true;
+
+  if (challenge && (await hasVisibleChallenge(page))) {
+    return { dismissed, challenge };
+  }
 
   return { dismissed };
 }

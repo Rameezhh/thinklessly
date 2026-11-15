@@ -4,7 +4,7 @@ import { SidebarNav } from "./sidebar";
 
 export async function DashboardSidebar() {
   const user = await requireUser();
-  return <SidebarNav user={{ name: user.name, email: user.email }} />;
+  return <SidebarNav user={{ name: user.name, email: user.email, isAdmin: user.isAdmin }} />;
 }
 
 export function SidebarFallback() {

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { prisma } from "./db";
 import { toJson } from "./json";
+import { assertRunAllowed } from "./team-limits";
 
 export const triggerSourceSchema = z.enum(["MANUAL", "API", "CRON", "DELAY"]);
 export type TriggerSource = z.infer<typeof triggerSourceSchema>;
@@ -52,6 +53,8 @@ export async function enqueueRun(params: EnqueueRunParams) {
   if (!automation.currentVersionId || !automation.currentVersion) {
     throw new Error("Automation has no published version. Publish it before running.");
   }
+
+  await assertRunAllowed(automation.teamId, triggerSource);
 
   return prisma.run.create({
     data: {

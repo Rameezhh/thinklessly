@@ -13,6 +13,7 @@ import {
 import { toJson } from "@shared/json";
 import { enqueueRun, type EphemeralSecret } from "@shared/queue";
 import { encryptSecret } from "@shared/secrets";
+import { assertTeamFeature, teamBlockedMessage } from "@shared/team-limits";
 import { findAutomation } from "./ownership";
 import { requireUser } from "./session";
 import { MAX_UPLOAD_BYTES, saveUploadedFile, UploadError } from "./upload";
@@ -38,6 +39,11 @@ export async function importAutomationAction(
   formData: FormData,
 ): Promise<ImportAutomationState> {
   const user = await requireUser();
+  try {
+    await assertTeamFeature(user.teamId, "automations");
+  } catch (error) {
+    return { error: teamBlockedMessage(error) ?? "Automations are unavailable." };
+  }
   const parsed = importSchema.safeParse({
     name: formData.get("name"),
     definitionJson: formData.get("definitionJson"),
@@ -215,8 +221,8 @@ export async function startRunAction(
       ephemeralSecrets,
     });
     runId = run.id;
-  } catch {
-    return { error: "Could not queue the run. Please try again." };
+  } catch (error) {
+    return { error: teamBlockedMessage(error) ?? "Could not queue the run. Please try again." };
   }
 
   revalidatePath("/dashboard/automations");

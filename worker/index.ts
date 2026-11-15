@@ -2,7 +2,7 @@ import "dotenv/config";
 import { resolve } from "node:path";
 import { z } from "zod";
 import { parseDefinition, validateFieldReferences } from "@shared/definition";
-import { configureSqlite, prisma } from "@shared/db";
+import { configureDatabase, prisma } from "@shared/db";
 import { fromJson, toJson } from "@shared/json";
 import { ephemeralSecretSchema } from "@shared/queue";
 import { redactSecrets } from "@shared/redact";
@@ -243,7 +243,7 @@ async function main(): Promise<void> {
     recorderMaxSessions: env.RECORDER_MAX_SESSIONS,
   };
 
-  await configureSqlite();
+  await configureDatabase();
   await recoverStaleRuns();
 
   stopScheduler = await startScheduler();

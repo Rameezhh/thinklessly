@@ -145,6 +145,25 @@ export async function runAutomation(options: RunOptions): Promise<RunResult> {
           const outcome = await executeStep(step, stepContext);
 
           if (outcome.blocked?.blocked) {
+            // Clear popups/interstitials first. A "Continue shopping" gate can
+            // look like a bot check until it is dismissed.
+            if (resilience.autoDismiss) {
+              const cleared = await dismissObstructions(page, log, step.id, obstructionOptions).catch(() => ({
+                dismissed: false,
+                challenge: undefined,
+              }));
+              if (cleared.dismissed) {
+                const recheck = await detectBlocked(page);
+                if (!recheck.blocked) {
+                  await log("info", "Cleared the blocking page; continuing.", step.id);
+                  break;
+                }
+              }
+              if (cleared.challenge) {
+                await log("warn", `${cleared.challenge}. Human help is required.`, step.id);
+                return humanHelpResult(cleared.challenge, step.id);
+              }
+            }
             const reason = outcome.blocked.reason ?? "Human verification required";
             await log("warn", `${reason}.`, step.id);
             return humanHelpResult(reason, step.id);
@@ -156,12 +175,8 @@ export async function runAutomation(options: RunOptions): Promise<RunResult> {
           const message = redactSecrets(errorMessage(error), secrets);
           const blocked = await detectBlocked(page);
 
-          if (blocked.blocked) {
-            const reason = blocked.reason ?? "Human verification required";
-            await log("warn", `${reason}.`, step.id);
-            return humanHelpResult(reason, step.id);
-          }
-
+          // Try the safe dismissals before reporting any human-verification
+          // page, so a simple "Continue shopping" gate never ends the run.
           if (attempt === 0 && resilience.autoDismiss) {
             const cleared = await dismissObstructions(page, log, step.id, obstructionOptions).catch(() => ({
               dismissed: false,
@@ -176,6 +191,12 @@ export async function runAutomation(options: RunOptions): Promise<RunResult> {
               attempt += 1;
               continue;
             }
+          }
+
+          if (blocked.blocked) {
+            const reason = blocked.reason ?? "Human verification required";
+            await log("warn", `${reason}.`, step.id);
+            return humanHelpResult(reason, step.id);
           }
 
           const criticality = stepCriticality(step);

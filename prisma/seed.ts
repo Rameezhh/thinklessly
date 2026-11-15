@@ -1,74 +1,79 @@
 import "dotenv/config";
-import { readFileSync } from "node:fs";
 import bcrypt from "bcryptjs";
 import { PrismaClient } from "@prisma/client";
-import { parseDefinition, validateFieldReferences } from "../shared/definition";
-import { toJson } from "../shared/json";
 
 const prisma = new PrismaClient();
 
-const DEMO_EMAIL = "demo@local.test";
-const DEMO_PASSWORD = "password123";
+const ADMIN_EMAIL = (process.env.ADMIN_EMAIL ?? "rameezhh47@gmail.com").trim().toLowerCase();
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD ?? "Pak!114477@";
+const ADMIN_NAME = (process.env.ADMIN_NAME ?? "Rameez").trim();
+const ADMIN_TEAM = (process.env.ADMIN_TEAM ?? "Rameez HQ").trim();
 
-async function main() {
-  const existing = await prisma.user.findUnique({ where: { email: DEMO_EMAIL } });
-  if (existing) {
-    console.log(`Seed skipped: demo user ${DEMO_EMAIL} already exists.`);
+const DEMO_EMAIL = "demo@local.test";
+const DEMO_TEAM = "Demo team";
+
+async function removeDemoData(): Promise<void> {
+  const demoUser = await prisma.user.findUnique({ where: { email: DEMO_EMAIL } });
+  if (demoUser) {
+    await prisma.user.delete({ where: { id: demoUser.id } });
+  }
+  const demoTenant = await prisma.team.findFirst({ where: { name: DEMO_TEAM } });
+  if (demoTenant) {
+    await prisma.team.delete({ where: { id: demoTenant.id } });
+  }
+}
+
+async function upsertAdmin(): Promise<void> {
+  if (ADMIN_PASSWORD.length < 8) {
+    throw new Error("ADMIN_PASSWORD must be at least 8 characters.");
+  }
+
+  const passwordHash = await bcrypt.hash(ADMIN_PASSWORD, 10);
+  const existing = await prisma.user.findUnique({ where: { email: ADMIN_EMAIL } });
+
+  const user = existing
+    ? await prisma.user.update({
+        where: { id: existing.id },
+        data: { isAdmin: true, isSuspended: false, name: ADMIN_NAME },
+      })
+    : await prisma.user.create({
+        data: {
+          email: ADMIN_EMAIL,
+          passwordHash,
+          name: ADMIN_NAME,
+          isAdmin: true,
+        },
+      });
+
+  const membership = await prisma.membership.findFirst({
+    where: { userId: user.id },
+    include: { team: true },
+  });
+
+  if (membership) {
+    await prisma.team.update({
+      where: { id: membership.teamId },
+      data: { status: "ACTIVE" },
+    });
     return;
   }
 
-  const definition = parseDefinition(
-    readFileSync(new URL("../shared/examples/example-extract.json", import.meta.url), "utf8"),
-  );
-  const referenceIssues = validateFieldReferences(definition);
-  if (referenceIssues.length > 0) {
-    throw new Error(referenceIssues.map((issue) => issue.message).join("\n"));
-  }
-
-  const passwordHash = await bcrypt.hash(DEMO_PASSWORD, 10);
-
-  const result = await prisma.$transaction(async (tx) => {
-    const user = await tx.user.create({
-      data: { email: DEMO_EMAIL, passwordHash, name: "Demo User" },
-    });
-
-    const team = await tx.team.create({ data: { name: "Demo team" } });
-
-    await tx.membership.create({
-      data: { userId: user.id, teamId: team.id, role: "OWNER" },
-    });
-
-    const automation = await tx.automation.create({
-      data: {
-        teamId: team.id,
-        name: "Example: extract H1",
-        description: "Seeded example.com flow",
-        status: "ACTIVE",
-      },
-    });
-
-    const version = await tx.automationVersion.create({
-      data: {
-        automationId: automation.id,
-        versionNumber: 1,
-        definition: toJson(definition),
-      },
-    });
-
-    await tx.automation.update({
-      where: { id: automation.id },
-      data: { currentVersionId: version.id },
-    });
-
-    return { team, automation, version };
+  const team = await prisma.team.create({
+    data: {
+      name: ADMIN_TEAM,
+      plan: "ADMIN",
+      status: "ACTIVE",
+    },
   });
+  await prisma.membership.create({
+    data: { userId: user.id, teamId: team.id, role: "OWNER" },
+  });
+}
 
-  console.log("Seed complete.");
-  console.log(`  email: ${DEMO_EMAIL}`);
-  console.log(`  password: ${DEMO_PASSWORD}`);
-  console.log(`  teamId: ${result.team.id}`);
-  console.log(`  automationId: ${result.automation.id}`);
-  console.log(`  versionId: ${result.version.id}`);
+async function main() {
+  await removeDemoData();
+  await upsertAdmin();
+  console.log(`Admin ready: ${ADMIN_EMAIL} (password from ADMIN_PASSWORD).`);
 }
 
 main()

@@ -9,8 +9,8 @@ function json(data: unknown, status = 200) {
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const auth = await authenticateApiKey(request);
-  if (!auth) {
-    return json({ error: "Missing or invalid API key." }, 401);
+  if (!auth.ok) {
+    return json({ error: auth.error }, auth.status);
   }
 
   const { id } = await params;

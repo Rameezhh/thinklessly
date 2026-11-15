@@ -7,7 +7,7 @@ import { autoPayloadFields } from "@shared/fields";
 import { outputIssuesForSteps } from "@shared/outputs";
 import { RecorderReview } from "@/components/automations/recorder-review";
 import { LiveSaveForm } from "@/components/live/live-save";
-import { detectProxyFailure, type ProxyFailure } from "@/lib/live/failure";
+import { clearSafeInterstitial, detectProxyFailure, type ProxyFailure } from "@/lib/live/failure";
 import { injectRecorder } from "@/lib/live/inject";
 import {
   configureTransport,
@@ -147,7 +147,11 @@ export function LiveRecorder({ initialUrl, initialName = "", autostart = false, 
   function startWatchdog() {
     clearWatchdog();
     watchdogRef.current = setTimeout(() => {
-      const doc = frameRef.current?.frame.contentDocument ?? null;
+      const doc = currentDoc();
+      if (clearSafeInterstitial(doc)) {
+        window.setTimeout(() => setFailure(detectProxyFailure(currentDoc())), 600);
+        return;
+      }
       const detected = detectProxyFailure(doc);
       if (detected) {
         setFailure(detected);
@@ -177,8 +181,21 @@ export function LiveRecorder({ initialUrl, initialName = "", autostart = false, 
     }, NAVIGATION_TIMEOUT_MS);
   }
 
+  function currentDoc(): Document | null {
+    try {
+      return frameRef.current?.frame.contentDocument ?? null;
+    } catch {
+      return null;
+    }
+  }
+
   function checkFailure() {
-    const doc = frameRef.current?.frame.contentDocument ?? null;
+    const doc = currentDoc();
+    const cleared = clearSafeInterstitial(doc);
+    if (cleared) {
+      window.setTimeout(() => setFailure(detectProxyFailure(currentDoc())), 600);
+      return;
+    }
     setFailure(detectProxyFailure(doc));
   }
 

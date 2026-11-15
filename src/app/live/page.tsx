@@ -24,12 +24,22 @@ export default function LivePage({ searchParams }: { searchParams: SearchParams 
 }
 
 async function LiveContent({ searchParams }: { searchParams: SearchParams }) {
-  await requireUser();
+  const user = await requireUser();
   const params = await searchParams;
   const url = typeof params.url === "string" ? params.url : "";
   const name = typeof params.name === "string" ? params.name : "";
   const autostart = params.autostart === "1";
   const fullscreen = params.fullscreen === "1";
+
+  if (user.teamStatus !== "ACTIVE" || !user.allowRecording) {
+    return (
+      <div className="rounded-2xl border border-[#E5E4DE] bg-white p-6 text-sm text-[#5C6070]">
+        {user.teamStatus !== "ACTIVE"
+          ? "This account is paused. Contact the administrator."
+          : "Live recording is disabled for this account."}
+      </div>
+    );
+  }
 
   if (fullscreen) {
     return <LiveRecorder initialUrl={url} initialName={name} autostart={autostart} fullscreen />;

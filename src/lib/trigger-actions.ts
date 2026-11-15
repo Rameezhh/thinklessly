@@ -7,6 +7,7 @@ import { parseDefinition } from "@shared/definition";
 import { toJson } from "@shared/json";
 import { runInputsSchema } from "@shared/queue";
 import { computeNextCronRun, cronExpressionSchema, timezoneSchema } from "@shared/triggers";
+import { assertTeamFeature, teamBlockedMessage } from "@shared/team-limits";
 import { findAutomation } from "./ownership";
 import { requireUser } from "./session";
 
@@ -84,6 +85,12 @@ export async function createCronTriggerAction(
   const automation = await findAutomation(user.teamId, automationId);
   if (!automation) return { error: "Automation not found." };
 
+  try {
+    await assertTeamFeature(user.teamId, "scheduling");
+  } catch (error) {
+    return { error: teamBlockedMessage(error) ?? "Scheduling is unavailable." };
+  }
+
   const parsed = cronFormSchema.safeParse({
     cronExpression: formData.get("cronExpression"),
     timezone: formData.get("timezone"),
@@ -134,6 +141,12 @@ export async function createDelayTriggerAction(
   const automation = await findAutomation(user.teamId, automationId);
   if (!automation) return { error: "Automation not found." };
 
+  try {
+    await assertTeamFeature(user.teamId, "scheduling");
+  } catch (error) {
+    return { error: teamBlockedMessage(error) ?? "Scheduling is unavailable." };
+  }
+
   const parsed = delayFormSchema.safeParse({
     delaySeconds: formData.get("delaySeconds"),
     inputsJson: formData.get("inputsJson") ?? "{}",
@@ -182,6 +195,11 @@ export async function toggleTriggerAction(triggerId: string): Promise<void> {
   if (trigger.enabled) {
     await prisma.trigger.update({ where: { id: trigger.id }, data: { enabled: false, nextRunAt: null } });
   } else {
+    try {
+      await assertTeamFeature(user.teamId, "scheduling");
+    } catch {
+      return;
+    }
     let nextRunAt: Date | null = null;
     if (trigger.type === "CRON" && trigger.cronExpression) {
       try {

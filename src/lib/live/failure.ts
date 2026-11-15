@@ -1,4 +1,10 @@
-import { CHALLENGE_SELECTORS, looksLikeChallenge } from "@shared/obstructions";
+import {
+  CHALLENGE_SELECTORS,
+  continueLabelsFor,
+  isDangerousLabel,
+  looksLikeChallenge,
+  normalizeLabel,
+} from "@shared/obstructions";
 
 export type ProxyFailureKind = "challenge" | "blocked" | "timeout" | "error";
 
@@ -60,6 +66,58 @@ function hasVisibleChallenge(doc: Document): boolean {
     }
   }
   return false;
+}
+
+const INTERSTITIAL_HINT =
+  /before you (continue|proceed)|continue (shopping|to the site)|choose your (region|country|location)|select your (region|country|location)|you are about to leave|age verification|are you (18|over 18)/i;
+const SAFE_CONTINUE_LABELS = [
+  ...continueLabelsFor("interstitial"),
+  ...continueLabelsFor("region"),
+  ...continueLabelsFor("age"),
+];
+
+function controlLabel(element: Element): string {
+  const input = element as HTMLInputElement;
+  return (
+    (element as HTMLElement).innerText ||
+    input.value ||
+    element.getAttribute("aria-label") ||
+    element.getAttribute("title") ||
+    ""
+  )
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 120);
+}
+
+/**
+ * Clicks a safe "Continue shopping"/region/age control when the page is an
+ * interstitial or looks like a soft bot check. This runs before the failure
+ * banner, so the user does not see a human-verification error for a page that
+ * can simply be continued.
+ */
+export function clearSafeInterstitial(doc: Document | null): string | null {
+  if (!doc) return null;
+  const haystack = collect(doc);
+  if (!INTERSTITIAL_HINT.test(haystack) && !hasVisibleChallenge(doc)) return null;
+
+  const controls = doc.querySelectorAll(
+    "button, a, [role='button'], input[type='submit'], input[type='button']",
+  );
+  for (const element of Array.from(controls).slice(0, 80)) {
+    if (!isVisible(element)) continue;
+    const label = controlLabel(element);
+    if (!label || isDangerousLabel(label)) continue;
+    const normalized = normalizeLabel(label);
+    const wanted = SAFE_CONTINUE_LABELS.some((candidate) => {
+      const target = normalizeLabel(candidate);
+      return normalized === target || (target.length >= 4 && normalized.includes(target));
+    });
+    if (!wanted) continue;
+    (element as HTMLElement).click();
+    return label;
+  }
+  return null;
 }
 
 export function detectProxyFailure(doc: Document | null): ProxyFailure | null {

@@ -3,16 +3,17 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { DashboardIcon, BoltIcon, CodeIcon, LogOutIcon, CloseIcon } from "@/components/brand/icons";
+import { DashboardIcon, BoltIcon, CodeIcon, LogOutIcon, CloseIcon, LockIcon, KeyIcon } from "@/components/brand/icons";
 import { Logo } from "@/components/brand/logo";
 import { logoutAction } from "@/lib/auth-actions";
 
 type SidebarUser = {
   name: string;
   email: string;
+  isAdmin: boolean;
 };
 
-const items = [
+const baseItems = [
   {
     href: "/dashboard",
     label: "Dashboard",
@@ -31,9 +32,31 @@ const items = [
     icon: CodeIcon,
     match: (path: string) => path.startsWith("/dashboard/api"),
   },
+  {
+    href: "/dashboard/account",
+    label: "Account",
+    icon: LockIcon,
+    match: (path: string) => path.startsWith("/dashboard/account"),
+  },
 ];
 
-function NavList({ pathname, onNavigate }: { pathname: string; onNavigate?: () => void }) {
+const adminItem = {
+  href: "/dashboard/admin",
+  label: "Admin",
+  icon: KeyIcon,
+  match: (path: string) => path.startsWith("/dashboard/admin"),
+};
+
+function NavList({
+  pathname,
+  isAdmin,
+  onNavigate,
+}: {
+  pathname: string;
+  isAdmin: boolean;
+  onNavigate?: () => void;
+}) {
+  const items = isAdmin ? [...baseItems, adminItem] : baseItems;
   return (
     <nav aria-label="App" className="flex flex-col gap-1">
       {items.map((item) => {
@@ -105,7 +128,7 @@ export function SidebarNav({ user }: { user: SidebarUser }) {
         <Link href="/dashboard" aria-label="Thinklessly dashboard" className="px-2">
           <Logo size={32} wordmarkSize={20} wordmarkColor="#FFFFFF" />
         </Link>
-        <NavList pathname={pathname} />
+        <NavList pathname={pathname} isAdmin={user.isAdmin} />
         <UserBlock user={user} />
       </aside>
 
@@ -148,7 +171,7 @@ export function SidebarNav({ user }: { user: SidebarUser }) {
                 <CloseIcon size={18} />
               </button>
             </div>
-            <NavList pathname={pathname} onNavigate={() => setOpen(false)} />
+            <NavList pathname={pathname} isAdmin={user.isAdmin} onNavigate={() => setOpen(false)} />
             <UserBlock user={user} />
           </div>
         </div>

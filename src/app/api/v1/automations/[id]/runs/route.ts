@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@shared/db";
 import { enqueueRun } from "@shared/queue";
+import { teamBlockedMessage } from "@shared/team-limits";
 import { authenticateApiKey } from "@/lib/api-auth";
 import {
   apiRunBodySchema,
@@ -26,8 +27,8 @@ function waitSecondsFrom(request: Request): number | null {
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const auth = await authenticateApiKey(request);
-  if (!auth) {
-    return json({ error: "Missing or invalid API key." }, 401, { "WWW-Authenticate": "Bearer" });
+  if (!auth.ok) {
+    return json({ error: auth.error }, auth.status, { "WWW-Authenticate": "Bearer" });
   }
 
   const { id } = await params;
@@ -101,6 +102,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         return json({ run: serializeRun(run) }, 200, { "Idempotency-Replayed": "true" });
       }
     }
+    const blocked = teamBlockedMessage(error);
+    if (blocked) return json({ error: blocked }, 403);
     return json({ error: "Could not queue the run." }, 500);
   }
 

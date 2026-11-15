@@ -265,7 +265,7 @@ export async function configureTransport(wispUrl: string): Promise<void> {
     await withTimeout(
       connection.setTransport(LIBCURL_ENTRY, options),
       TRANSPORT_TIMEOUT_MS,
-      "The proxy transport did not start. Try Reset proxy, then start recording again.",
+      `The relay at ${wispUrl} did not respond. Make sure "pnpm dev" is running and WISP_PORT matches NEXT_PUBLIC_WISP_URL.`,
     );
   }
 
@@ -292,5 +292,11 @@ export function defaultWispUrl(): string {
   // prefer the same-origin wss route used by the HTTPS proxy setup.
   if (configured && !(secure && configured.startsWith("ws://"))) return configured;
 
-  return `${secure ? "wss" : "ws"}://${window.location.host}/live/wisp/`;
+  if (!secure) {
+    // In development the Wisp relay runs as a separate process on WISP_PORT.
+    // Next.js does not proxy websockets in dev, so connect to it directly.
+    return `ws://${window.location.hostname}:4002/`;
+  }
+
+  return `wss://${window.location.host}/live/wisp/`;
 }

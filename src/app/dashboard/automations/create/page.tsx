@@ -23,8 +23,30 @@ export default function CreateAutomationPage() {
 }
 
 async function CreateAutomationContent() {
-  await requireUser();
+  const user = await requireUser();
   const recorderPort = process.env.RECORDER_PORT ?? "4001";
+
+  if (user.teamStatus !== "ACTIVE" || !user.allowRecording) {
+    return (
+      <div>
+        <Link
+          href="/dashboard/automations"
+          className="link-arrow inline-flex items-center gap-2 text-[14px] font-semibold text-[#5C6070] transition-colors hover:text-[#14151A]"
+        >
+          <ArrowLeftIcon size={14} />
+          Automations
+        </Link>
+        <div className="card mt-6 px-7 py-8">
+          <h1 className="display text-[24px] tracking-[-0.02em]">Recording is unavailable</h1>
+          <p className="mt-2 text-sm text-[#5C6070]">
+            {user.teamStatus !== "ACTIVE"
+              ? "This account is paused. Contact the administrator."
+              : "Live recording is disabled for this account. Contact the administrator to enable it."}
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div>

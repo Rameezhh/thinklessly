@@ -78,14 +78,22 @@ export async function loginAction(
     return { error: "Invalid email or password." };
   }
 
+  if (user.isSuspended) {
+    return { error: "This account is suspended. Contact the administrator." };
+  }
+
   const membership = await prisma.membership.findFirst({
-    where: { userId: user.id },
+    where: { userId: user.id, team: { status: "ACTIVE" } },
     orderBy: { teamId: "asc" },
   });
 
   if (!membership) {
-    return { error: "This account is not a member of a team." };
+    return { error: "This account is paused. Contact the administrator." };
   }
+
+  await prisma.user
+    .update({ where: { id: user.id }, data: { lastLoginAt: new Date() } })
+    .catch(() => undefined);
 
   await setSessionCookie({ userId: user.id, teamId: membership.teamId });
   redirect("/dashboard");

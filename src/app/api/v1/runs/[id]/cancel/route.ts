@@ -13,8 +13,8 @@ const terminalStatuses = new Set(["SUCCESS", "FAILED", "CANCELLED", "NEEDS_HUMAN
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const auth = await authenticateApiKey(request);
-  if (!auth) {
-    return json({ error: "Missing or invalid API key." }, 401);
+  if (!auth.ok) {
+    return json({ error: auth.error }, auth.status);
   }
 
   const { id } = await params;
