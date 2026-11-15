@@ -4,6 +4,7 @@ import {
   continueLabelsFor,
   dismissLabelsFor,
   isDangerousLabel,
+  isHumanCheckboxLabel,
   looksLikeChallenge,
   normalizeLabel,
 } from "./obstructions";
@@ -22,7 +23,19 @@ describe("obstruction catalog", () => {
     expect(looksLikeChallenge("Enter the characters you see")).toBe(true);
     expect(looksLikeChallenge("Verify you are human")).toBe(true);
     expect(looksLikeChallenge("Type the characters shown")).toBe(true);
+    expect(
+      looksLikeChallenge(
+        "We're noticing unusual browser activity. Check the box to confirm you're human.",
+      ),
+    ).toBe(true);
     expect(looksLikeChallenge("Free shipping on orders over $25")).toBe(false);
+  });
+
+  it("recognises standalone human-checkbox labels", () => {
+    expect(isHumanCheckboxLabel("I am human")).toBe(true);
+    expect(isHumanCheckboxLabel("  I'm not a robot ")).toBe(true);
+    expect(isHumanCheckboxLabel("Verify you are human")).toBe(true);
+    expect(isHumanCheckboxLabel("Human resources")).toBe(false);
   });
 
   it("rejects labels that could perform the real action", () => {

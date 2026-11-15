@@ -173,10 +173,10 @@ export async function runAutomation(options: RunOptions): Promise<RunResult> {
           break;
         } catch (error) {
           const message = redactSecrets(errorMessage(error), secrets);
-          const blocked = await detectBlocked(page);
 
           // Try the safe dismissals before reporting any human-verification
-          // page, so a simple "Continue shopping" gate never ends the run.
+          // page, so a simple "Continue shopping" or "I am human" gate never
+          // ends the run.
           if (attempt === 0 && resilience.autoDismiss) {
             const cleared = await dismissObstructions(page, log, step.id, obstructionOptions).catch(() => ({
               dismissed: false,
@@ -193,6 +193,7 @@ export async function runAutomation(options: RunOptions): Promise<RunResult> {
             }
           }
 
+          const blocked = await detectBlocked(page);
           if (blocked.blocked) {
             const reason = blocked.reason ?? "Human verification required";
             await log("warn", `${reason}.`, step.id);

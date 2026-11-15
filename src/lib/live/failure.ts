@@ -1,6 +1,7 @@
 import {
   CHALLENGE_SELECTORS,
   continueLabelsFor,
+  humanCheckboxLabels,
   isDangerousLabel,
   looksLikeChallenge,
   normalizeLabel,
@@ -75,6 +76,14 @@ const SAFE_CONTINUE_LABELS = [
   ...continueLabelsFor("region"),
   ...continueLabelsFor("age"),
 ];
+const HUMAN_CONTINUE_LABELS = [
+  "continue",
+  "continue to site",
+  "continue to website",
+  "go to site",
+  "verify",
+  "confirm",
+];
 
 function controlLabel(element: Element): string {
   const input = element as HTMLInputElement;
@@ -90,14 +99,138 @@ function controlLabel(element: Element): string {
     .slice(0, 120);
 }
 
+function elementText(element: Element): string {
+  return ((element as HTMLElement).innerText || element.textContent || "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function matchesHumanLabel(value: string): boolean {
+  const label = normalizeLabel(value);
+  if (!label) return false;
+  return humanCheckboxLabels().some((wanted) => {
+    const target = normalizeLabel(wanted);
+    return label === target || label.includes(target);
+  });
+}
+
+function labelsFor(input: HTMLInputElement): string {
+  const parts: string[] = [];
+  const aria = input.getAttribute("aria-label");
+  if (aria) parts.push(aria);
+  const labelledBy = input.getAttribute("aria-labelledby");
+  if (labelledBy) {
+    for (const id of labelledBy.split(/\s+/)) {
+      const target = input.ownerDocument.getElementById(id);
+      if (target) parts.push(elementText(target));
+    }
+  }
+  if (input.labels) {
+    for (const label of Array.from(input.labels)) parts.push(elementText(label));
+  }
+  const wrapping = input.closest("label");
+  if (wrapping) parts.push(elementText(wrapping));
+  const container = input.closest(
+    "[class*='checkbox' i], [role='checkbox'], [data-testid*='checkbox' i]",
+  );
+  if (container) parts.push(elementText(container));
+  return parts.join(" ");
+}
+
+function clickableFor(input: HTMLInputElement): HTMLElement | null {
+  const candidates: HTMLElement[] = [];
+  if (input.labels) {
+    for (const label of Array.from(input.labels)) candidates.push(label);
+  }
+  const wrapping = input.closest("label");
+  if (wrapping) candidates.push(wrapping as HTMLElement);
+  const container = input.closest(
+    "[class*='checkbox' i], [role='checkbox'], [data-testid*='checkbox' i]",
+  );
+  if (container) candidates.push(container as HTMLElement);
+  for (const candidate of candidates) if (isVisible(candidate)) return candidate;
+  return isVisible(input) ? input : null;
+}
+
+type HumanCheck = { label: string; target: HTMLElement; checked: boolean };
+
+function findHumanCheck(doc: Document): HumanCheck | null {
+  for (const input of Array.from(doc.querySelectorAll<HTMLInputElement>("input[type='checkbox']"))) {
+    const label = labelsFor(input);
+    if (!matchesHumanLabel(label)) continue;
+    return { label, target: clickableFor(input) ?? input, checked: input.checked };
+  }
+
+  const widgets = doc.querySelectorAll<HTMLElement>(
+    "[role='checkbox'], label, [class*='checkbox' i]",
+  );
+  for (const widget of Array.from(widgets).slice(0, 80)) {
+    if (!isVisible(widget)) continue;
+    const label = elementText(widget);
+    if (!matchesHumanLabel(label)) continue;
+    const checked =
+      widget.getAttribute("aria-checked") === "true" ||
+      Boolean(widget.querySelector("input[type='checkbox']:checked"));
+    return { label, target: widget, checked };
+  }
+
+  return null;
+}
+
+function findEnabledHumanContinue(doc: Document): HTMLElement | null {
+  const controls = doc.querySelectorAll<HTMLElement>(
+    "button, input[type='submit'], input[type='button'], [role='button']",
+  );
+  for (const element of Array.from(controls).slice(0, 80)) {
+    if (!isVisible(element)) continue;
+    if ((element as HTMLButtonElement).disabled) continue;
+    if (element.getAttribute("aria-disabled") === "true") continue;
+    const label = controlLabel(element);
+    if (!label || isDangerousLabel(label)) continue;
+    const normalized = normalizeLabel(label);
+    const wanted = HUMAN_CONTINUE_LABELS.some((candidate) => {
+      return normalized === candidate || normalized.startsWith(`${candidate} `);
+    });
+    if (wanted) return element;
+  }
+  return null;
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
 /**
  * Clicks a safe "Continue shopping"/region/age control when the page is an
- * interstitial or looks like a soft bot check. This runs before the failure
- * banner, so the user does not see a human-verification error for a page that
- * can simply be continued.
+ * interstitial or looks like a soft bot check. Simple same-page "I am human"
+ * checkboxes are checked first, and their Continue button is pressed once it
+ * becomes enabled. This runs before the failure banner.
  */
-export function clearSafeInterstitial(doc: Document | null): string | null {
+export async function clearSafeInterstitial(doc: Document | null): Promise<string | null> {
   if (!doc) return null;
+
+  const human = findHumanCheck(doc);
+  if (human) {
+    let clicked = false;
+    if (!human.checked) {
+      human.target.click();
+      clicked = true;
+      await delay(250);
+    }
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      const control = findEnabledHumanContinue(doc);
+      if (control) {
+        control.click();
+        clicked = true;
+        break;
+      }
+      if (attempt < 11) await delay(200);
+    }
+    return clicked ? human.label : null;
+  }
+
   const haystack = collect(doc);
   if (!INTERSTITIAL_HINT.test(haystack) && !hasVisibleChallenge(doc)) return null;
 
@@ -123,8 +256,9 @@ export function clearSafeInterstitial(doc: Document | null): string | null {
 export function detectProxyFailure(doc: Document | null): ProxyFailure | null {
   if (!doc) return null;
   const haystack = collect(doc);
+  const humanHandled = findHumanCheck(doc)?.checked === true;
 
-  if (hasVisibleChallenge(doc) || looksLikeChallenge(haystack)) {
+  if (!humanHandled && (hasVisibleChallenge(doc) || looksLikeChallenge(haystack))) {
     return {
       kind: "challenge",
       title: "This site is checking the browser",

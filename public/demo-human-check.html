@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Thinklessly human-check demo</title>
+    <style>
+      body { font-family: ui-sans-serif, system-ui, sans-serif; margin: 40px; color: #18181b; }
+      .gate { max-width: 520px; padding: 24px; border: 1px solid #d4d4d8; border-radius: 14px; }
+      .check { position: relative; display: inline-flex; gap: 10px; align-items: center; cursor: pointer; }
+      .check input { position: absolute; width: 0; height: 0; opacity: 0; }
+      .box {
+        width: 18px; height: 18px; border: 1px solid #71717a; border-radius: 4px;
+        display: inline-block; position: relative;
+      }
+      .check input:checked + .box { background: #18181b; border-color: #18181b; }
+      .check input:checked + .box::after {
+        content: ""; position: absolute; left: 5px; top: 1px; width: 4px; height: 9px;
+        border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg);
+      }
+      button { margin-top: 16px; padding: 8px 14px; font: inherit; cursor: pointer; }
+      #status { margin-top: 18px; font-family: ui-monospace, monospace; color: #3f3f46; }
+    </style>
+  </head>
+  <body>
+    <h1>Unusual browser activity</h1>
+    <p>The runner and live recorder should check the box and press Continue.</p>
+
+    <div id="gate" class="gate">
+      <h2>We're noticing unusual browser activity</h2>
+      <p>Check the box to confirm you're human.</p>
+      <form id="gate-form">
+        <label class="check">
+          <input id="human" type="checkbox" />
+          <span class="box"></span>
+          <span>I am human</span>
+        </label>
+        <br />
+        <button id="continue" type="submit" disabled>Continue</button>
+      </form>
+    </div>
+
+    <p id="status">Waiting for verification.</p>
+
+    <script>
+      const input = document.getElementById("human");
+      const button = document.getElementById("continue");
+      const gate = document.getElementById("gate");
+      const status = document.getElementById("status");
+
+      input.addEventListener("change", () => {
+        button.disabled = !input.checked;
+        status.textContent = input.checked ? "Checkbox checked." : "Waiting for verification.";
+      });
+
+      document.getElementById("gate-form").addEventListener("submit", (event) => {
+        event.preventDefault();
+        window.__humanContinued = true;
+        gate.style.display = "none";
+        status.textContent = "Verified. The page can continue.";
+      });
+    </script>
+  </body>
+</html>

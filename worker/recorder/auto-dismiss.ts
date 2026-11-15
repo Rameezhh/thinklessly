@@ -32,7 +32,17 @@ export function autoDismissInitScript(): string {
     "#captchacharacters", "form[action*='validateCaptcha']"
   ];
 
-  const CHALLENGE_TEXT = /verify (that )?you are (a )?human|are you a (robot|human)|i'?m not a robot|unusual traffic|checking your browser|enter the characters|type the characters|press (and|&) hold|complete the security check|human verification/i;
+  const CHALLENGE_TEXT = /verify (that )?you are (a )?human|are you a (robot|human)|i'?m not a robot|unusual traffic|unusual browser activity|confirm you'?re human|checking your browser|enter the characters|type the characters|press (and|&) hold|complete the security check|human verification/i;
+
+  const HUMAN = [
+    "i am human", "i'm not a robot", "i am not a robot", "not a robot",
+    "verify you are human", "verify you're human",
+    "confirm you are human", "confirm you're human"
+  ];
+
+  const HUMAN_CONTINUE = [
+    "continue", "continue to site", "continue to website", "go to site", "verify", "confirm"
+  ];
 
   const DISMISS = [
     "reject all", "reject", "decline", "deny", "refuse", "only necessary",
@@ -76,6 +86,96 @@ export function autoDismissInitScript(): string {
     ).replace(/\\s+/g, " ").trim().slice(0, 120).toLowerCase();
   }
 
+  function normalize(value) {
+    return String(value || "").normalize("NFKC").replace(/\\s+/g, " ").trim().toLowerCase()
+      .replace(/[.!?…]+$/g, "");
+  }
+
+  function matchesHuman(value) {
+    const text = normalize(value);
+    if (!text) return false;
+    return HUMAN.some((wanted) => text === wanted || text.indexOf(wanted) >= 0);
+  }
+
+  function associatedText(input) {
+    const parts = [];
+    const aria = input.getAttribute("aria-label");
+    if (aria) parts.push(aria);
+    const labelledBy = input.getAttribute("aria-labelledby");
+    if (labelledBy) {
+      for (const id of labelledBy.split(/\\s+/)) {
+        const target = document.getElementById(id);
+        if (target) parts.push(target.innerText || target.textContent || "");
+      }
+    }
+    try {
+      for (const label of Array.from(input.labels || [])) {
+        parts.push(label.innerText || label.textContent || "");
+      }
+    } catch {}
+    const wrapping = input.closest("label");
+    if (wrapping) parts.push(wrapping.innerText || wrapping.textContent || "");
+    const container = input.closest("[class*='checkbox' i], [role='checkbox'], [data-testid*='checkbox' i]");
+    if (container) parts.push(container.innerText || container.textContent || "");
+    return parts.join(" ");
+  }
+
+  function clickableFor(input) {
+    const candidates = [];
+    try {
+      for (const label of Array.from(input.labels || [])) candidates.push(label);
+    } catch {}
+    const wrapping = input.closest("label");
+    if (wrapping) candidates.push(wrapping);
+    const container = input.closest("[class*='checkbox' i], [role='checkbox'], [data-testid*='checkbox' i]");
+    if (container) candidates.push(container);
+    for (const candidate of candidates) if (visible(candidate)) return candidate;
+    return visible(input) ? input : null;
+  }
+
+  function findHumanContinue() {
+    const controls = Array.from(
+      document.querySelectorAll("button,input[type='submit'],input[type='button'],[role='button']")
+    );
+    for (const el of controls) {
+      if (!visible(el) || insideUi(el)) continue;
+      if (el.disabled || el.getAttribute("aria-disabled") === "true") continue;
+      const text = textOf(el);
+      if (!text || dangerous(text)) continue;
+      if (HUMAN_CONTINUE.some((word) => text === word || text.indexOf(word) >= 0)) return el;
+    }
+    return null;
+  }
+
+  function humanCheck() {
+    for (const input of Array.from(document.querySelectorAll("input[type='checkbox']"))) {
+      const label = associatedText(input);
+      if (!matchesHuman(label)) continue;
+      if (!input.checked) {
+        const target = clickableFor(input);
+        if (target) click(target);
+        if (!input.checked) click(input);
+      }
+      const cont = findHumanContinue();
+      if (cont) click(cont);
+      return true;
+    }
+
+    const widgets = Array.from(
+      document.querySelectorAll("[role='checkbox'],label,[class*='checkbox' i]")
+    );
+    for (const el of widgets) {
+      if (!visible(el) || insideUi(el)) continue;
+      const label = textOf(el);
+      if (!matchesHuman(label)) continue;
+      if (el.getAttribute("aria-checked") !== "true") click(el);
+      const cont = findHumanContinue();
+      if (cont) click(cont);
+      return true;
+    }
+    return false;
+  }
+
   function dangerous(label) {
     return !label || DANGER.some((word) => label === word || label.indexOf(" " + word + " ") >= 0);
   }
@@ -115,6 +215,7 @@ export function autoDismissInitScript(): string {
 
   function attempt() {
     if (w.__thinklesslyPickMode) return;
+    if (humanCheck()) return;
     if (challengePresent()) return;
     for (const selector of OVERLAYS) {
       let nodes = [];

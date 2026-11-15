@@ -147,38 +147,42 @@ export function LiveRecorder({ initialUrl, initialName = "", autostart = false, 
   function startWatchdog() {
     clearWatchdog();
     watchdogRef.current = setTimeout(() => {
-      const doc = currentDoc();
-      if (clearSafeInterstitial(doc)) {
-        window.setTimeout(() => setFailure(detectProxyFailure(currentDoc())), 600);
-        return;
-      }
-      const detected = detectProxyFailure(doc);
-      if (detected) {
-        setFailure(detected);
-        return;
-      }
-      if (doc && doc.readyState === "loading" && !doc.body) {
-        setFailure({
-          kind: "timeout",
-          title: "This page is taking too long",
-          message:
-            "The page has not finished loading. It may be blocked, require a bot check, or depend on a resource the proxy cannot fetch.",
-        });
-        return;
-      }
-      if (doc && doc.readyState === "complete") {
-        const body = doc.body;
-        const text = body?.innerText?.trim() ?? "";
-        if (!body || (text.length === 0 && body.children.length === 0)) {
-          setFailure({
-            kind: "error",
-            title: "This page rendered nothing",
-            message:
-              "The proxy returned an empty page. Click Retry, then Reset proxy if it stays blank. Some heavily protected sites only work in a real browser.",
-          });
-        }
-      }
+      void runWatchdog();
     }, NAVIGATION_TIMEOUT_MS);
+  }
+
+  async function runWatchdog() {
+    const doc = currentDoc();
+    if (await clearSafeInterstitial(doc)) {
+      window.setTimeout(() => setFailure(detectProxyFailure(currentDoc())), 600);
+      return;
+    }
+    const detected = detectProxyFailure(doc);
+    if (detected) {
+      setFailure(detected);
+      return;
+    }
+    if (doc && doc.readyState === "loading" && !doc.body) {
+      setFailure({
+        kind: "timeout",
+        title: "This page is taking too long",
+        message:
+          "The page has not finished loading. It may be blocked, require a bot check, or depend on a resource the proxy cannot fetch.",
+      });
+      return;
+    }
+    if (doc && doc.readyState === "complete") {
+      const body = doc.body;
+      const text = body?.innerText?.trim() ?? "";
+      if (!body || (text.length === 0 && body.children.length === 0)) {
+        setFailure({
+          kind: "error",
+          title: "This page rendered nothing",
+          message:
+            "The proxy returned an empty page. Click Retry, then Reset proxy if it stays blank. Some heavily protected sites only work in a real browser.",
+        });
+      }
+    }
   }
 
   function currentDoc(): Document | null {
@@ -189,10 +193,9 @@ export function LiveRecorder({ initialUrl, initialName = "", autostart = false, 
     }
   }
 
-  function checkFailure() {
+  async function checkFailure() {
     const doc = currentDoc();
-    const cleared = clearSafeInterstitial(doc);
-    if (cleared) {
+    if (await clearSafeInterstitial(doc)) {
       window.setTimeout(() => setFailure(detectProxyFailure(currentDoc())), 600);
       return;
     }
@@ -203,13 +206,13 @@ export function LiveRecorder({ initialUrl, initialName = "", autostart = false, 
     window.setTimeout(() => {
       ensureRecorder();
       clearWatchdog();
-      checkFailure();
+      void checkFailure();
     }, 60);
   }
 
   function onNavigation() {
     startWatchdog();
-    window.setTimeout(checkFailure, 1200);
+    window.setTimeout(() => void checkFailure(), 1200);
   }
 
   async function startRecording() {

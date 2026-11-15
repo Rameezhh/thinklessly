@@ -60,6 +60,22 @@ async function main(): Promise<void> {
     await interstitialPage.close();
     console.log("PAGE INTERSTITIAL SMOKE OK");
 
+    // A hidden native checkbox behind a custom widget (Amazon-style) must be
+    // checked through its label, then its Continue button pressed.
+    const humanHtml = readFileSync(resolve("public", "demo-human-check.html"), "utf8");
+    const humanUrl = `data:text/html;charset=utf-8,${encodeURIComponent(humanHtml)}`;
+    const humanPage = await session.context.newPage();
+    await humanPage.goto(humanUrl, { waitUntil: "domcontentloaded" });
+    const humanResult = await dismissObstructions(humanPage, log, "human");
+    if (!humanResult.dismissed) fail("human checkbox gate was not dismissed");
+    if (!(await humanPage.locator("#human").isChecked())) fail("human checkbox was not checked");
+    const humanContinued = await humanPage.evaluate(() =>
+      Boolean((window as { __humanContinued?: boolean }).__humanContinued),
+    );
+    if (!humanContinued) fail("human Continue was not clicked");
+    await humanPage.close();
+    console.log("HUMAN CHECKBOX SMOKE OK");
+
     // A custom floating layer with no known class/id must be found by the
     // top-layer scan (this also exercises the __name patch in evaluate).
     const customPage = await session.context.newPage();
@@ -109,6 +125,20 @@ async function main(): Promise<void> {
     if (liveChallengeClicked) fail("live: human check was clicked");
 
     console.log("LIVE DISMISS SMOKE OK");
+
+    const liveHumanPage = await session.context.newPage();
+    await liveHumanPage.goto(humanUrl, { waitUntil: "domcontentloaded" });
+    await liveHumanPage.evaluate(autoDismissInitScript());
+    await liveHumanPage.waitForTimeout(3000);
+    if (!(await liveHumanPage.locator("#human").isChecked())) {
+      fail("live: human checkbox was not checked");
+    }
+    const liveHumanContinued = await liveHumanPage.evaluate(() =>
+      Boolean((window as { __humanContinued?: boolean }).__humanContinued),
+    );
+    if (!liveHumanContinued) fail("live: human Continue was not clicked");
+    await liveHumanPage.close();
+    console.log("LIVE HUMAN CHECKBOX SMOKE OK");
   } finally {
     await session.close();
   }

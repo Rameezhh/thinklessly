@@ -103,13 +103,15 @@ export const CHALLENGE_TEXT_PATTERNS: RegExp[] = [
   /i'?m not a robot/i,
   /human verification/i,
   /unusual traffic/i,
+  /unusual browser activity/i,
   /checking your browser/i,
   /enter the characters (you see|shown)/i,
   /type the characters (you see|shown)/i,
   /solve (this|the) (puzzle|captcha)/i,
   /press (and|&) hold/i,
   /complete the security check/i,
-  /confirm you are human/i,
+  /confirm you'?re human/i,
+  /check the box to (confirm|verify)/i,
   /bot (detection|verification)/i,
   /automated (access|queries|traffic)/i,
   /suspicious activity/i,
@@ -161,6 +163,16 @@ export const HUMAN_CHECKBOX_LABELS = [
 
 export function humanCheckboxLabels(): string[] {
   return HUMAN_CHECKBOX_LABELS;
+}
+
+/** True when text describes a standalone "I am human" style checkbox. */
+export function isHumanCheckboxLabel(value: string): boolean {
+  const label = normalizeLabel(value);
+  if (!label) return false;
+  return HUMAN_CHECKBOX_LABELS.some((wanted) => {
+    const target = normalizeLabel(wanted);
+    return label === target || label.includes(target);
+  });
 }
 
 const DISMISS_LABELS: Record<ObstructionKind, string[]> = {
