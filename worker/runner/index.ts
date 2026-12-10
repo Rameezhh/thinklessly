@@ -9,7 +9,7 @@ import { NetworkCollector } from "../network/collector";
 import { detectBlocked } from "./blocked";
 import { dismissObstructions, registerDialogHandler, stepTargetsObstruction } from "./obstruction";
 import { executeStep } from "./steps";
-import type { RunArtifactInfo, RunOptions, RunResult, StepContext } from "./types";
+import type { RunArtifactInfo, RunOptions, RunResult, StepContext, StepTiming } from "./types";
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -46,12 +46,13 @@ export async function runAutomation(options: RunOptions): Promise<RunResult> {
   const outputs: Record<string, unknown> = {};
   const meta: Record<string, OutputMeta> = {};
   const artifacts: RunArtifactInfo[] = [];
+  const timings: StepTiming[] = [];
 
   const humanHelpResult = (reason: string, stepId: string): RunResult => {
     if (!settings.allowHumanHelp) {
       throw new Error(`${reason}. Human help is disabled for this automation.`);
     }
-    return { status: "NEEDS_HUMAN", outputs, meta, artifacts, error: reason, failedStepId: stepId };
+    return { status: "NEEDS_HUMAN", outputs, meta, artifacts, timings, error: reason, failedStepId: stepId };
   };
 
   const log = async (level: "info" | "warn" | "error", message: string, stepId?: string) => {
@@ -82,6 +83,8 @@ export async function runAutomation(options: RunOptions): Promise<RunResult> {
     session = await openBrowser({
       headless,
       profileKey: options.profileKey,
+      shared: options.sharedBrowser,
+      blockAssets: options.blockAssets,
       viewport: settings.viewport,
       userAgent: settings.userAgent,
       locale: settings.locale,
@@ -105,7 +108,7 @@ export async function runAutomation(options: RunOptions): Promise<RunResult> {
 
       if (shouldCancel && (await shouldCancel())) {
         await log("warn", "Run cancelled by request", step.id);
-        return { status: "CANCELLED", outputs, meta, artifacts, error: "Run cancelled" };
+        return { status: "CANCELLED", outputs, meta, artifacts, timings, error: "Run cancelled" };
       }
 
       await log("info", `Step ${step.id}: ${step.label ?? step.type}`, step.id);
@@ -141,8 +144,10 @@ export async function runAutomation(options: RunOptions): Promise<RunResult> {
 
       let attempt = 0;
       for (;;) {
+        const stepStarted = Date.now();
         try {
           const outcome = await executeStep(step, stepContext);
+          timings.push({ stepId: step.id, type: step.type, ms: Date.now() - stepStarted });
 
           if (outcome.blocked?.blocked) {
             // Clear popups/interstitials first. A "Continue shopping" gate can
@@ -206,6 +211,7 @@ export async function runAutomation(options: RunOptions): Promise<RunResult> {
             break;
           }
 
+          timings.push({ stepId: step.id, type: step.type, ms: Date.now() - stepStarted });
           throw new Error(`Step "${step.id}" failed: ${message}`);
         }
       }
@@ -217,13 +223,14 @@ export async function runAutomation(options: RunOptions): Promise<RunResult> {
         outputs,
         meta,
         artifacts,
+        timings,
         error: `Run timed out after ${settings.runTimeoutMs}ms`,
         failedStepId: currentStepId,
       };
     }
 
     await log("info", "Run completed successfully");
-    return { status: "SUCCESS", outputs, meta, artifacts };
+    return { status: "SUCCESS", outputs, meta, artifacts, timings };
   } catch (error) {
     if (timedOut) {
       return {
@@ -231,6 +238,7 @@ export async function runAutomation(options: RunOptions): Promise<RunResult> {
         outputs,
         meta,
         artifacts,
+        timings,
         error: `Run timed out after ${settings.runTimeoutMs}ms`,
         failedStepId: currentStepId,
       };
@@ -242,9 +250,10 @@ export async function runAutomation(options: RunOptions): Promise<RunResult> {
 
     const message = redactSecrets(errorMessage(error), secrets);
     await log("error", message, currentStepId);
-    return { status: "FAILED", outputs, meta, artifacts, error: message, failedStepId: currentStepId };
+    return { status: "FAILED", outputs, meta, artifacts, timings, error: message, failedStepId: currentStepId };
   } finally {
     clearTimeout(overallTimer);
+    network?.dispose();
     if (session) {
       await session.close();
     } else if (browser) {

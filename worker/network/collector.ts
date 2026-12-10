@@ -54,14 +54,23 @@ export class NetworkCollector {
   private pending = 0;
   private counter = 0;
   private disposed = false;
+  private readonly onResponse = (response: Response) => {
+    void this.record(response);
+  };
+  private readonly onClose = () => {
+    this.disposed = true;
+  };
 
   constructor(private readonly context: BrowserContext) {
-    context.on("response", (response) => {
-      void this.record(response);
-    });
-    context.on("close", () => {
-      this.disposed = true;
-    });
+    context.on("response", this.onResponse);
+    context.on("close", this.onClose);
+  }
+
+  /** Removes the context listeners so a reused browser/context does not leak. */
+  dispose(): void {
+    this.disposed = true;
+    this.context.off("response", this.onResponse);
+    this.context.off("close", this.onClose);
   }
 
   private remember(entry: NetworkEntry): void {

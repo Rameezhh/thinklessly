@@ -40,5 +40,10 @@ export const outputMetaSchema = z.object({
   healed: z.number().int().nonnegative().optional(),
   dismissed: z.number().int().nonnegative().optional(),
   skipped: z.array(z.string().max(120)).max(100).optional(),
+  rowsFound: z.number().int().nonnegative().optional(),
+  rowsAfterFilter: z.number().int().nonnegative().optional(),
+  pagesVisited: z.number().int().nonnegative().optional(),
+  healedSteps: z.array(z.string().max(120)).max(100).optional(),
+  layerByStep: z.record(z.string(), z.string().max(40)).optional(),
 });
 export type OutputMeta = z.infer<typeof outputMetaSchema>;

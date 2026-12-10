@@ -1,5 +1,9 @@
 import { z } from "zod";
 import { normalizePlanSchema } from "./normalize/types";
+import { intentSpecSchema } from "./intent-spec";
+import { selectorsSchema, selectorSchema, type Selector } from "./selectors";
+
+export { selectorsSchema, selectorSchema, type Selector };
 
 export const fieldKeySchema = z
   .string()
@@ -26,15 +30,6 @@ const httpUrlSchema = z
   .refine(isHttpUrl, "URL must use http:// or https://");
 
 const timeoutMsSchema = z.number().int().positive();
-
-export const selectorSchema = z.object({
-  kind: z.enum(["testid", "role", "label", "placeholder", "text", "css", "xpath"]),
-  value: z.string().min(1, "Selector value is required"),
-  name: z.string().optional(),
-});
-export type Selector = z.infer<typeof selectorSchema>;
-
-const selectorsSchema = z.array(selectorSchema).min(1, "At least one selector is required");
 
 export const fieldSchema = z.object({
   key: fieldKeySchema,
@@ -281,6 +276,20 @@ const assertStepSchema = z
     }
   });
 
+const intentStepSchema = z.object({
+  ...stepBase,
+  type: z.literal("intent"),
+  intent: intentSpecSchema,
+  outputKey: outputKeySchema.optional(),
+});
+
+const goalStepSchema = z.object({
+  ...stepBase,
+  type: z.literal("goal"),
+  goal: z.string().min(1).max(2000),
+  outputKey: outputKeySchema.optional(),
+});
+
 export const stepSchema = z.discriminatedUnion("type", [
   gotoStepSchema,
   clickStepSchema,
@@ -295,6 +304,8 @@ export const stepSchema = z.discriminatedUnion("type", [
   extractApiStepSchema,
   screenshotStepSchema,
   assertStepSchema,
+  intentStepSchema,
+  goalStepSchema,
 ]);
 export type Step = z.infer<typeof stepSchema>;
 export type StepType = Step["type"];

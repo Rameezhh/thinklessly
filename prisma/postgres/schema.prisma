@@ -132,6 +132,9 @@ model Run {
   outputs          String?
   meta             String?
   error            String?
+  priority         Int               @default(0)
+  attempt          Int               @default(0)
+  leaseAt          DateTime?
   scheduledAt      DateTime          @default(now())
   startedAt        DateTime?
   finishedAt       DateTime?
@@ -146,6 +149,7 @@ model Run {
   @@index([teamId])
   @@index([automationId])
   @@index([status, scheduledAt])
+  @@index([status, priority, scheduledAt])
   @@index([versionId])
 }
 
@@ -184,4 +188,39 @@ model ApiKey {
   team       Team      @relation(fields: [teamId], references: [id], onDelete: Cascade)
 
   @@index([teamId])
+}
+
+model Upload {
+  id        String   @id @default(cuid())
+  teamId    String
+  path      String
+  mime      String
+  bytes     Int
+  createdAt DateTime @default(now())
+
+  @@index([teamId])
+}
+
+model AgentDecision {
+  id               String   @id @default(cuid())
+  jobId            String?
+  sessionId        String?
+  step             String
+  maskedElements   String
+  goal             String?
+  intentSpec       String?
+  action           String
+  element          Int?
+  value            String?
+  reason           String?
+  layer            String
+  verified         Boolean  @default(false)
+  trainingQuality  Boolean  @default(false)
+  latencyMs        Int
+  createdAt        DateTime @default(now())
+
+  @@index([verified])
+  @@index([createdAt])
+  @@index([sessionId])
+  @@index([jobId])
 }

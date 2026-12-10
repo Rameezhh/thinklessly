@@ -2,9 +2,12 @@ import { mkdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Locator } from "playwright";
 import type { CheckValue, FillValue, Selector, SelectValue, Step } from "@shared/definition";
+import { agentConfig } from "@shared/agent-config";
 import { metaForValue } from "@shared/normalize";
+import { createAgentClient, runGoal } from "../../agent/index";
+import { runIntent } from "../../agent/intent-runner";
 import { resolveLocator } from "./selectors";
-import { settleAfterAction, settleAfterNavigation } from "./settle";
+import { settleAfterAction, settleAfterNavigation, settleBeforeExtract } from "./settle";
 import { extractStructured } from "./structured";
 import { runApiExtract } from "./api";
 import { blockedFromStatus, detectBlocked, type BlockedInfo } from "./blocked";
@@ -53,6 +56,39 @@ async function readText(locator: Locator): Promise<string> {
   return (await locator.textContent({ timeout: 5000 })) ?? "";
 }
 
+const EMPTY_TEXT = /^(n\/a|na|none|-|—|no data|no results|no records|no items|nothing here|loading|loading\.\.\.)$/i;
+
+/**
+ * Detects a captured value that is only a loading/empty placeholder so the
+ * extract step can wait for real data instead of saving "No data" forever.
+ */
+function looksEmptyExtract(value: unknown): boolean {
+  if (value === null || value === undefined) return true;
+  if (typeof value === "string") {
+    const text = value.replace(/\s+/g, " ").trim();
+    return text.length === 0 || EMPTY_TEXT.test(text);
+  }
+  if (Array.isArray(value)) {
+    const meaningful = value.filter((item) => !looksEmptyExtract(item));
+    return meaningful.length === 0;
+  }
+  if (typeof value === "object") {
+    return Object.values(value as Record<string, unknown>).every(looksEmptyExtract);
+  }
+  return false;
+}
+
+/** Re-reads until real content appears or the deadline passes. */
+async function extractWhenReady<T>(read: () => Promise<T>, timeoutMs: number): Promise<T> {
+  let value = await read();
+  const deadline = Date.now() + Math.min(timeoutMs, 6000);
+  while (looksEmptyExtract(value) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    value = await read().catch(() => value);
+  }
+  return value;
+}
+
 export async function executeStep(step: Step, ctx: StepContext): Promise<StepOutcome> {
   const page = ctx.page;
   const log = (level: "info" | "warn" | "error", message: string) => ctx.log(level, message, step.id);
@@ -64,6 +100,7 @@ export async function executeStep(step: Step, ctx: StepContext): Promise<StepOut
       (entry) => ctx.log(entry.level, entry.message, entry.stepId ?? step.id),
       step.id,
       step,
+      { requireVisible: step.type !== "upload" },
     );
 
   switch (step.type) {
@@ -168,15 +205,14 @@ export async function executeStep(step: Step, ctx: StepContext): Promise<StepOut
     }
 
     case "extract": {
+      await settleBeforeExtract(page, ctx.timeout);
       const { locator } = await resolve(step.selectors);
-      let value: string | null;
-      if (step.attribute === "text") {
-        value = await readText(locator);
-      } else if (step.attribute === "value") {
-        value = await locator.inputValue({ timeout: ctx.timeout });
-      } else {
-        value = await locator.getAttribute(step.attribute, { timeout: ctx.timeout });
-      }
+      const read = async (): Promise<string | null> => {
+        if (step.attribute === "text") return readText(locator);
+        if (step.attribute === "value") return locator.inputValue({ timeout: ctx.timeout });
+        return locator.getAttribute(step.attribute, { timeout: ctx.timeout });
+      };
+      const value = await extractWhenReady(read, ctx.timeout);
       ctx.outputs[step.outputKey] = value;
       ctx.meta[step.outputKey] = metaForValue(value, "html");
       await log("info", `Extracted "${step.outputKey}"`);
@@ -184,8 +220,12 @@ export async function executeStep(step: Step, ctx: StepContext): Promise<StepOut
     }
 
     case "extractStructured": {
+      await settleBeforeExtract(page, ctx.timeout);
       const { locator } = await resolve(step.selectors);
-      const value = await extractStructured(locator, step.root);
+      const value = await extractWhenReady(
+        () => extractStructured(locator, step.root),
+        ctx.timeout,
+      );
       ctx.outputs[step.root.key] = value;
       ctx.meta[step.root.key] = metaForValue(value, "html");
       await log("info", `Extracted structured data into "${step.root.key}"`);
@@ -222,6 +262,57 @@ export async function executeStep(step: Step, ctx: StepContext): Promise<StepOut
         }
       }
       await log("info", `Assertion passed (${step.kind})`);
+      break;
+    }
+
+    case "intent": {
+      if (!agentConfig().intentEnabled) {
+        throw new Error("Intent execution is disabled. Set AGENT_ENABLED=true and AGENT_INTENT_ENABLED=true.");
+      }
+      const result = await runIntent(page, step.intent, { timeoutMs: ctx.timeout });
+      const metaKey = step.outputKey ?? "intent";
+      if (step.outputKey) {
+        const value = result.outputs[step.outputKey] ?? Object.values(result.outputs)[0] ?? null;
+        ctx.outputs[step.outputKey] = value;
+      } else {
+        Object.assign(ctx.outputs, result.outputs);
+      }
+      ctx.meta[metaKey] = {
+        ...metaForValue(result.outputs, "html"),
+        rowsFound: typeof result.meta.rowsFound === "number" ? result.meta.rowsFound : undefined,
+        rowsAfterFilter: typeof result.meta.rowsAfterFilter === "number" ? result.meta.rowsAfterFilter : undefined,
+        pagesVisited: typeof result.meta.pagesVisited === "number" ? result.meta.pagesVisited : undefined,
+        layerByStep:
+          result.meta.layerByStep && typeof result.meta.layerByStep === "object"
+            ? (result.meta.layerByStep as Record<string, string>)
+            : undefined,
+      };
+      if (result.status !== "SUCCESS") throw new Error(result.error ?? "Intent step failed");
+      await log("info", `Intent "${step.intent.type}" completed`);
+      break;
+    }
+
+    case "goal": {
+      const config = agentConfig();
+      if (!config.goalEnabled) {
+        throw new Error("Goal execution is disabled. Set AGENT_ENABLED=true and AGENT_GOAL_ENABLED=true.");
+      }
+      const result = await runGoal({
+        page,
+        goal: step.goal,
+        client: createAgentClient(config),
+        config,
+        log: (entry) => ctx.log(entry.level, entry.message, entry.stepId ?? step.id),
+        priority: "api",
+      });
+      if (result.outputs) Object.assign(ctx.outputs, result.outputs);
+      const metaKey = step.outputKey ?? "goal";
+      ctx.meta[metaKey] = {
+        ...metaForValue(result.outputs ?? {}, "html"),
+        layerByStep: Object.fromEntries(result.steps.map((record) => [String(record.step), record.layer])),
+      };
+      if (result.status !== "SUCCESS") throw new Error(result.error ?? "Goal step failed");
+      await log("info", `Goal completed in ${result.steps.length} step(s)`);
       break;
     }
   }

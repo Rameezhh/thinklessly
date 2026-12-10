@@ -1,0 +1,26 @@
+# Optional Caddy reverse proxy. Replace {$APP_DOMAIN} with your host.
+#
+# Run on the VM:
+#   sudo caddy run --config deploy/Caddyfile
+#
+# The Wisp relay and llama-server stay on 127.0.0.1 and are never exposed.
+
+{
+	admin 127.0.0.1:2019
+}
+
+{$APP_DOMAIN} {
+	encode zstd gzip
+
+	@wisp path /live/wisp/*
+	reverse_proxy @wisp 127.0.0.1:4002
+
+	reverse_proxy 127.0.0.1:3000
+
+	log {
+		output file /var/log/caddy/thinklessly.log {
+			roll_size 20mb
+			roll_keep 5
+		}
+	}
+}

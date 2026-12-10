@@ -172,6 +172,25 @@ describe("autoPayloadFields", () => {
     expect(result.fields).toBe(fields);
     expect(result.steps[0]).toMatchObject({ value: { mode: "field", key: "fill_email" } });
   });
+
+  it("gives every recorded fill its own field even when the labels match", () => {
+    const boxes = [0, 1, 2, 3].map((index) =>
+      literalFill({
+        id: `otp-${index}`,
+        label: "Fill input",
+        selectors: [{ kind: "testid", value: `otp-input-${index}` }],
+        value: { mode: "literal", text: String(index + 1) },
+      }),
+    );
+
+    const result = autoPayloadFields([], boxes);
+
+    expect(result.fields).toHaveLength(4);
+    const keys = result.steps.map((step) =>
+      step.type === "fill" && step.value.mode === "field" ? step.value.key : null,
+    );
+    expect(keys).toEqual(["fill_input", "fill_input_2", "fill_input_3", "fill_input_4"]);
+  });
 });
 
 describe("field helpers", () => {

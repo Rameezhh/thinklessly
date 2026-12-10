@@ -24,7 +24,39 @@ export type EnqueueRunParams = {
   scheduledAt?: Date;
   ephemeralSecrets?: EphemeralSecret[];
   idempotencyKey?: string;
+  /** Higher runs first. API runs default to 0. */
+  priority?: number;
 };
+
+export class QueueLimitError extends Error {
+  readonly retryAfterSeconds: number;
+
+  constructor(message: string, retryAfterSeconds = 5) {
+    super(message);
+    this.name = "QueueLimitError";
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
+function intEnv(name: string, fallback: number): number {
+  const parsed = Number.parseInt(process.env[name] ?? "", 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+async function assertApiQueueCapacity(teamId: string): Promise<void> {
+  const maxRunning = intEnv("PER_USER_RUNNING", 1);
+  const maxQueued = intEnv("PER_USER_QUEUED", 5);
+  const [running, queued] = await Promise.all([
+    prisma.run.count({ where: { teamId, status: "RUNNING" } }),
+    prisma.run.count({ where: { teamId, status: "QUEUED" } }),
+  ]);
+  if (running >= maxRunning) {
+    throw new QueueLimitError(`This account already has ${running} running run(s). Try again shortly.`, 5);
+  }
+  if (queued >= maxQueued) {
+    throw new QueueLimitError(`This account already has ${queued} queued run(s). Try again shortly.`, 10);
+  }
+}
 
 export async function enqueueRun(params: EnqueueRunParams) {
   const automationId = z.string().min(1, "automationId is required").parse(params.automationId);
@@ -55,6 +87,7 @@ export async function enqueueRun(params: EnqueueRunParams) {
   }
 
   await assertRunAllowed(automation.teamId, triggerSource);
+  if (triggerSource === "API") await assertApiQueueCapacity(automation.teamId);
 
   return prisma.run.create({
     data: {
@@ -63,6 +96,7 @@ export async function enqueueRun(params: EnqueueRunParams) {
       teamId: automation.teamId,
       status: "QUEUED",
       triggerSource,
+      priority: params.priority ?? 0,
       idempotencyKey: idempotencyKey ?? null,
       inputs: toJson(inputs),
       ephemeralSecrets: ephemeralSecrets.length > 0 ? toJson(ephemeralSecrets) : null,

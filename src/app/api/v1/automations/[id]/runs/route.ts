@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@shared/db";
-import { enqueueRun } from "@shared/queue";
+import { enqueueRun, QueueLimitError } from "@shared/queue";
 import { teamBlockedMessage } from "@shared/team-limits";
 import { authenticateApiKey } from "@/lib/api-auth";
+import { maxQueueDepth } from "@/lib/rate-limit";
 import {
   apiRunBodySchema,
   findApiRun,
@@ -19,6 +20,13 @@ function json(data: unknown, status = 200, headers: Record<string, string> = {})
   });
 }
 
+function authFailure(auth: Extract<Awaited<ReturnType<typeof authenticateApiKey>>, { ok: false }>) {
+  const headers: Record<string, string> = {};
+  if (auth.status === 401) headers["WWW-Authenticate"] = "Bearer";
+  if (auth.retryAfterSeconds) headers["Retry-After"] = String(auth.retryAfterSeconds);
+  return json({ error: auth.error }, auth.status, headers);
+}
+
 function waitSecondsFrom(request: Request): number | null {
   const raw = new URL(request.url).searchParams.get("wait");
   const parsed = z.coerce.number().int().min(0).max(30).safeParse(raw ?? 0);
@@ -28,7 +36,7 @@ function waitSecondsFrom(request: Request): number | null {
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const auth = await authenticateApiKey(request);
   if (!auth.ok) {
-    return json({ error: auth.error }, auth.status, { "WWW-Authenticate": "Bearer" });
+    return authFailure(auth);
   }
 
   const { id } = await params;
@@ -53,6 +61,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   const prepared = await prepareApiRun(auth.teamId, automationId.data, body.data);
   if (!prepared.ok) return json({ error: prepared.message }, prepared.status);
 
+  const queuedDepth = await prisma.run.count({ where: { status: "QUEUED" } });
+  if (queuedDepth >= maxQueueDepth()) {
+    return json({ error: "Run queue is full. Try again shortly." }, 429, { "Retry-After": "5" });
+  }
+
   const rawIdempotencyKey = request.headers.get("idempotency-key");
   let idempotencyKey: string | undefined;
   if (rawIdempotencyKey !== null) {
@@ -73,7 +86,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
           ? await waitForRun(auth.teamId, existing.id, waitSeconds)
           : await findApiRun(auth.teamId, existing.id);
       if (!run) return json({ error: "Run not found." }, 404);
-      return json({ run: serializeRun(run) }, 200, { "Idempotency-Replayed": "true" });
+      return json({ run: serializeRun(run), jobId: run.id }, 200, { "Idempotency-Replayed": "true" });
     }
   }
 
@@ -88,6 +101,9 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     });
     runId = run.id;
   } catch (error) {
+    if (error instanceof QueueLimitError) {
+      return json({ error: error.message }, 429, { "Retry-After": String(error.retryAfterSeconds) });
+    }
     if (idempotencyKey && (error as { code?: string }).code === "P2002") {
       const existing = await prisma.run.findFirst({
         where: { teamId: auth.teamId, idempotencyKey },
@@ -99,7 +115,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
             ? await waitForRun(auth.teamId, existing.id, waitSeconds)
             : await findApiRun(auth.teamId, existing.id);
         if (!run) return json({ error: "Run not found." }, 404);
-        return json({ run: serializeRun(run) }, 200, { "Idempotency-Replayed": "true" });
+        return json({ run: serializeRun(run), jobId: run.id }, 200, { "Idempotency-Replayed": "true" });
       }
     }
     const blocked = teamBlockedMessage(error);
@@ -112,5 +128,5 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (!run) return json({ error: "Run not found." }, 404);
 
   const finished = ["SUCCESS", "FAILED", "CANCELLED", "NEEDS_HUMAN"].includes(run.status);
-  return json({ run: serializeRun(run) }, finished ? 200 : 202);
+  return json({ run: serializeRun(run), jobId: run.id }, finished ? 200 : 202);
 }

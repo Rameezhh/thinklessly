@@ -1,0 +1,22 @@
+[Unit]
+Description=Thinklessly worker (Playwright + DB queue)
+After=network.target
+
+[Service]
+Type=simple
+User=thinklessly
+WorkingDirectory=/opt/thinklessly
+EnvironmentFile=/opt/thinklessly/.env
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/pnpm exec tsx worker/index.ts
+Restart=always
+RestartSec=3
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=6
+NoNewPrivileges=true
+# Playwright needs shared memory in some environments.
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

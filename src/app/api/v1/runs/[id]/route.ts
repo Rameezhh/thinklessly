@@ -3,14 +3,17 @@ import { z } from "zod";
 import { authenticateApiKey } from "@/lib/api-auth";
 import { findApiRun, serializeRun, waitForRun } from "@/lib/api-run";
 
-function json(data: unknown, status = 200) {
-  return NextResponse.json(data, { status, headers: { "Cache-Control": "no-store" } });
+function json(data: unknown, status = 200, headers: Record<string, string> = {}) {
+  return NextResponse.json(data, { status, headers: { "Cache-Control": "no-store", ...headers } });
 }
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const auth = await authenticateApiKey(request);
   if (!auth.ok) {
-    return json({ error: auth.error }, auth.status);
+    const headers: Record<string, string> = {};
+    if (auth.status === 401) headers["WWW-Authenticate"] = "Bearer";
+    if (auth.retryAfterSeconds) headers["Retry-After"] = String(auth.retryAfterSeconds);
+    return json({ error: auth.error }, auth.status, headers);
   }
 
   const { id } = await params;

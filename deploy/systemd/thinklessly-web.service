@@ -1,0 +1,17 @@
+[Unit]
+Description=Thinklessly web (Next.js)
+After=network.target
+
+[Service]
+Type=simple
+User=thinklessly
+WorkingDirectory=/opt/thinklessly
+EnvironmentFile=/opt/thinklessly/.env
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/pnpm start
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

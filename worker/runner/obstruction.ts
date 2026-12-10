@@ -48,15 +48,88 @@ const PAGE_INTERSTITIAL =
   /before you (continue|proceed)|continue (shopping|to the site|to amazon)|choose your (region|country|location)|select your (region|country|location)|you are about to leave|age verification|are you (18|over 18)/i;
 
 /**
+ * Cheap gate that avoids the full per-step overlay scan (5 passes x frames x
+ * elementsFromPoint grid) when the page clearly has nothing to dismiss.
+ * Conservative: only skips when the main frame is clean and there are no child
+ * frames that could host a consent manager.
+ */
+async function hasObstructionCandidate(page: Page, body: string): Promise<boolean> {
+  if (page.isClosed()) return false;
+  if (PAGE_INTERSTITIAL.test(body) || looksLikeChallenge(body)) return true;
+
+  const quick = await page
+    .evaluate((selectors) => {
+      for (const selector of selectors) {
+        let nodes: Element[] = [];
+        try {
+          nodes = Array.from(document.querySelectorAll(selector)).slice(0, 4);
+        } catch {
+          continue;
+        }
+        for (const node of nodes) {
+          const rect = node.getBoundingClientRect();
+          const style = window.getComputedStyle(node);
+          if (rect.width > 100 && rect.height > 30 && style.display !== "none" && style.visibility !== "hidden") {
+            return true;
+          }
+        }
+      }
+
+      // One-point floating-layer probe catches custom overlays with no known
+      // class/id without paying for the full 3x3 grid on every step.
+      const x = window.innerWidth / 2;
+      const y = window.innerHeight / 2;
+      for (const element of document.elementsFromPoint(x, y)) {
+        if (element === document.documentElement || element === document.body) continue;
+        const rect = element.getBoundingClientRect();
+        const style = window.getComputedStyle(element);
+        if (style.display === "none" || style.visibility === "hidden") continue;
+        if (Number.parseFloat(style.opacity || "1") === 0) continue;
+        const cover = (rect.width * rect.height) / Math.max(1, window.innerWidth * window.innerHeight);
+        const zIndex = Number.parseInt(style.zIndex || "0", 10) || 0;
+        const floating = style.position === "fixed" || style.position === "absolute" || zIndex >= 50;
+        if (
+          floating &&
+          cover >= 0.015 &&
+          element.querySelector("button, a, [role='button'], input[type='submit']")
+        ) {
+          return true;
+        }
+      }
+
+      return false;
+    }, [
+      "#onetrust-banner-sdk",
+      "#onetrust-consent-sdk",
+      "#CybotCookiebotDialog",
+      ".qc-cmp2-container",
+      ".osano-cm-window",
+      "#didomi-host",
+      "[role='dialog']",
+      "[aria-modal='true']",
+      "[id*='cookie' i]",
+      "[class*='cookie' i]",
+      "[class*='consent' i]",
+      ...CHALLENGE_SELECTORS,
+    ])
+    .catch(() => true);
+  if (quick) return true;
+
+  const frames = page.frames().filter((frame) => !frame.isDetached() && frame !== page.mainFrame());
+  return frames.length > 0;
+}
+
+/**
  * Handles full-page interstitials ("Continue shopping", region/age gates) that
  * are not wrapped in a floating overlay. Only clicks when exactly one visible
  * safe continue control exists, which keeps it from guessing.
  */
-async function dismissPageInterstitial(page: Page, log: Log, stepId?: string): Promise<boolean> {
-  const body = await page
-    .locator("body")
-    .innerText({ timeout: 1500 })
-    .catch(() => "");
+async function dismissPageInterstitial(
+  page: Page,
+  body: string,
+  log: Log,
+  stepId?: string,
+): Promise<boolean> {
   if (!body || (!PAGE_INTERSTITIAL.test(body) && !looksLikeChallenge(body))) return false;
 
   const labels = [
@@ -116,6 +189,12 @@ export async function dismissObstructions(
 ): Promise<ObstructionResult> {
   if (page.isClosed()) return { dismissed: false };
 
+  const body = await page
+    .locator("body")
+    .innerText({ timeout: 800 })
+    .catch(() => "");
+  if (!(await hasObstructionCandidate(page, body))) return { dismissed: false };
+
   let dismissed = false;
   let challenge: string | undefined;
 
@@ -155,7 +234,7 @@ export async function dismissObstructions(
   // so simple bot-verification gates never stop the run.
   if (await dismissPageCheckboxes(page, log, stepId)) dismissed = true;
 
-  if (await dismissPageInterstitial(page, log, stepId)) dismissed = true;
+  if (await dismissPageInterstitial(page, body, log, stepId)) dismissed = true;
 
   if (challenge && (await hasVisibleChallenge(page))) {
     return { dismissed, challenge };

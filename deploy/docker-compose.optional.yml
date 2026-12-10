@@ -1,0 +1,120 @@
+# OPTIONAL compose (no Redis; DB-backed queue). Verify on the Oracle ARM VM first.
+# Primary deploy path is systemd: deploy/systemd/*.service.
+#
+#   docker compose -f deploy/docker-compose.optional.yml up -d --build
+#
+# llama-server and wisp are internal-only; only caddy is published.
+
+services:
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    env_file: ../.env
+    environment:
+      NODE_ENV: production
+      AGENT_LLAMA_URL: http://llama:8080
+      WISP_HOST: 0.0.0.0
+    volumes:
+      - ../data:/app/data
+    depends_on:
+      llama:
+        condition: service_healthy
+    restart: unless-stopped
+    mem_limit: 2g
+    cpus: 1.0
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
+
+  worker:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    command: ["pnpm", "exec", "tsx", "worker/index.ts"]
+    env_file: ../.env
+    environment:
+      NODE_ENV: production
+      AGENT_LLAMA_URL: http://llama:8080
+      WISP_HOST: 0.0.0.0
+    volumes:
+      - ../data:/app/data
+    depends_on:
+      llama:
+        condition: service_healthy
+    restart: unless-stopped
+    mem_limit: 3g
+    cpus: 1.5
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
+
+  wisp:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    command: ["pnpm", "exec", "tsx", "live/wisp-server.ts"]
+    env_file: ../.env
+    environment:
+      WISP_HOST: 0.0.0.0
+    restart: unless-stopped
+    mem_limit: 256m
+    cpus: 0.5
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
+
+  llama:
+    image: ghcr.io/ggml-org/llama.cpp:server
+    command:
+      - -m
+      - /models/qwen2.5-1.5b-instruct-q4_k_m.gguf
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - -t
+      - "2"
+      - -c
+      - "2048"
+      - --parallel
+      - "1"
+      - --cache-prompt
+      - --no-webui
+    volumes:
+      - ../data/models:/models
+    restart: unless-stopped
+    mem_limit: 2g
+    cpus: 2.0
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/health || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
+
+  caddy:
+    image: caddy:2
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web
+      - wisp
+    restart: unless-stopped
+    mem_limit: 128m
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
+
+volumes:
+  caddy_data:
+  caddy_config:

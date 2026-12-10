@@ -61,11 +61,25 @@ export function recorderInitScript() {
   }
 
   function nameOf(el: Element): string {
-    return labelOf(el) || placeholderOf(el) || textOf(el) || el.getAttribute("name") || el.id || el.tagName.toLowerCase();
+    return (
+      labelOf(el) ||
+      placeholderOf(el) ||
+      textOf(el) ||
+      el.getAttribute("name") ||
+      el.id ||
+      el.getAttribute("data-testid") ||
+      el.tagName.toLowerCase()
+    );
   }
 
   function fieldKeyOf(el: Element): string {
-    const raw = el.getAttribute("name") || el.id || labelOf(el) || placeholderOf(el) || "";
+    const raw =
+      el.getAttribute("name") ||
+      el.id ||
+      el.getAttribute("data-testid") ||
+      labelOf(el) ||
+      placeholderOf(el) ||
+      "";
     const key = raw
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "_")
@@ -85,12 +99,23 @@ export function recorderInitScript() {
     return form.id || form.getAttribute("name") || form.getAttribute("action") || "";
   }
 
-  function fieldPosition(el: Element): string {
+  /**
+   * Stable, unique slot for an element: its index among the form controls (or
+   * all page controls when it is not inside a form). Unlike `id`/`type`, this
+   * does not change when a password field is revealed, and it keeps separate
+   * one-time-code boxes (often sharing the same `name` or no name at all) from
+   * collapsing into a single recorded field.
+   */
+  function elementPosition(el: Element): string {
     const form = (el as HTMLInputElement).form;
-    if (!form) return "";
-    const fields = Array.from(form.elements) as Element[];
-    const index = fields.indexOf(el);
-    return index >= 0 ? String(index) : "";
+    if (form) {
+      const index = (Array.from(form.elements) as Element[]).indexOf(el);
+      if (index >= 0) return `p:${index}`;
+    }
+    const owner = el.ownerDocument ?? document;
+    const nodes = Array.from(owner.querySelectorAll("input, textarea, select"));
+    const index = nodes.indexOf(el);
+    return index >= 0 ? `d:${index}` : "";
   }
 
   /** Identity ignores `type` and `id` so a "show password" swap keeps the same target. */
@@ -103,8 +128,9 @@ export function recorderInitScript() {
       labelOf(el) ||
       placeholderOf(el) ||
       el.getAttribute("aria-label") ||
-      `pos:${fieldPosition(el)}`;
-    return `${el.tagName.toLowerCase()}|${formKeyOf(el)}|${main}`;
+      "";
+    const position = elementPosition(el);
+    return `${el.tagName.toLowerCase()}|${formKeyOf(el)}|${main}|${position}`;
   }
 
   /** Weaker key used only to reconnect password fields whose name changes on reveal. */
@@ -177,6 +203,7 @@ export function recorderInitScript() {
       if (type === "submit" || type === "reset" || type === "button") return "button";
       if (type === "checkbox" || type === "radio") return type;
       if (type === "search") return "searchbox";
+      if (type === "file") return null;
       return "textbox";
     }
     return null;

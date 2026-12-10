@@ -20,6 +20,8 @@ export type RunArtifactInfo = {
   name: string;
 };
 
+export type StepTiming = { stepId: string; type: string; ms: number };
+
 export type RunResult = {
   status: RunStatus;
   outputs: Record<string, unknown>;
@@ -28,6 +30,7 @@ export type RunResult = {
   failedStepId?: string;
   message?: string;
   artifacts: RunArtifactInfo[];
+  timings: StepTiming[];
 };
 
 export type RunOptions = {
@@ -38,6 +41,8 @@ export type RunOptions = {
   onLog?: LogFn;
   headless?: boolean;
   profileKey?: string;
+  sharedBrowser?: boolean;
+  blockAssets?: boolean;
   shouldCancel?: () => boolean | Promise<boolean>;
 };
 

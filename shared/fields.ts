@@ -172,9 +172,13 @@ function ensurePayloadField(
   type: Field["type"],
   defaultValue: Field["defaultValue"],
   required: boolean,
+  reuseKeys?: Set<string>,
 ): EnsuredField {
   const suggested = normalizeFieldKey(source, "input");
-  const existing = fields.find((field) => field.key === suggested && !field.secret);
+  const canReuse = !reuseKeys || reuseKeys.has(suggested);
+  const existing = canReuse
+    ? fields.find((field) => field.key === suggested && !field.secret)
+    : undefined;
   if (existing) {
     if (existing.defaultValue === undefined && defaultValue !== undefined) {
       return {
@@ -212,6 +216,11 @@ export function autoPayloadFields(fields: Field[], steps: Step[]): AutoPayloadRe
   let nextSteps = steps;
   let fieldsChanged = false;
   let stepsChanged = false;
+  // Only pre-existing fields may be reused. Fields created during this pass
+  // belong to a specific step, so a later step with the same label (for
+  // example several one-time-code boxes all called "Fill input") gets its own
+  // field instead of being pointed at the first box's field.
+  const reuseKeys = new Set(fields.map((field) => field.key));
 
   walkSteps(steps, (step) => {
     if (step.type === "fill" && step.value.mode === "literal") {
@@ -223,6 +232,7 @@ export function autoPayloadFields(fields: Field[], steps: Step[]): AutoPayloadRe
         inferPayloadFieldType(step.label),
         step.value.text,
         false,
+        reuseKeys,
       );
       if (ensured.changed) fieldsChanged = true;
       nextFields = ensured.fields;
@@ -250,6 +260,7 @@ export function autoPayloadFields(fields: Field[], steps: Step[]): AutoPayloadRe
         "select",
         text,
         false,
+        reuseKeys,
       );
       if (ensured.changed) fieldsChanged = true;
       nextFields = ensured.fields;
@@ -272,6 +283,7 @@ export function autoPayloadFields(fields: Field[], steps: Step[]): AutoPayloadRe
         "checkbox",
         checked,
         false,
+        reuseKeys,
       );
       if (ensured.changed) fieldsChanged = true;
       nextFields = ensured.fields;
@@ -291,6 +303,7 @@ export function autoPayloadFields(fields: Field[], steps: Step[]): AutoPayloadRe
         "file",
         undefined,
         true,
+        reuseKeys,
       );
       if (ensured.changed) fieldsChanged = true;
       nextFields = ensured.fields;

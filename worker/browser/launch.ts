@@ -1,4 +1,4 @@
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { PlaywrightBlocker } from "@ghostery/adblocker-playwright";
 import { chromium, type Browser, type BrowserContext } from "playwright";
@@ -30,6 +30,14 @@ export type OpenBrowserOptions = {
   locale?: string;
   timezone?: string;
   extraArgs?: string[];
+  /**
+   * Reuse one Chromium process for every run, with an isolated context per run.
+   * Login state is preserved via a per-profile `storageState` file. Defaults to
+   * false so the original persistent-profile behaviour is unchanged.
+   */
+  shared?: boolean;
+  /** Block images/fonts/media/trackers (headless API runs). */
+  blockAssets?: boolean;
 };
 
 function profileRoot(): string {
@@ -42,11 +50,6 @@ function safeKey(value: string): string {
 
 let blockerPromise: Promise<PlaywrightBlocker | null> | undefined;
 
-/**
- * Loads a locally cached filter list. No network call happens at run time:
- * run `pnpm adblock:fetch` once to populate `data/adblock/list.txt`. If the
- * cache is missing, ad blocking is simply disabled.
- */
 function loadBlocker(): Promise<PlaywrightBlocker | null> {
   if (blockerPromise) return blockerPromise;
   blockerPromise = (async () => {
@@ -73,13 +76,91 @@ async function enableBlocking(context: BrowserContext): Promise<void> {
   context.on("page", enable);
 }
 
-/**
- * Opens Chromium with a persistent per-automation profile and small stealth
- * patches. Persistent profiles keep cookies/logins between runs, which is what
- * makes real-world sites (Amazon, marketplaces, dashboards) practical.
- */
+/** Blocks images/fonts/media on API runs unless a step later needs them. */
+async function enableAssetBlocking(context: BrowserContext): Promise<void> {
+  await context.route("**/*", (route) => {
+    const type = route.request().resourceType();
+    if (type === "image" || type === "font" || type === "media") {
+      void route.abort().catch(() => undefined);
+      return;
+    }
+    void route.continue().catch(() => undefined);
+  });
+}
+
+let sharedBrowserPromise: Promise<Browser> | undefined;
+
+async function getSharedBrowser(headless: boolean, args: string[]): Promise<Browser> {
+  if (!sharedBrowserPromise) {
+    sharedBrowserPromise = chromium.launch({ headless, args }).catch((error) => {
+      sharedBrowserPromise = undefined;
+      throw error;
+    });
+  }
+  const browser = await sharedBrowserPromise;
+  if (!browser.isConnected()) {
+    sharedBrowserPromise = undefined;
+    return getSharedBrowser(headless, args);
+  }
+  return browser;
+}
+
+export async function closeSharedBrowser(): Promise<void> {
+  const pending = sharedBrowserPromise;
+  sharedBrowserPromise = undefined;
+  if (!pending) return;
+  await pending
+    .then((browser) => browser.close())
+    .catch(() => undefined);
+}
+
+async function readStorageState(path: string): Promise<string | undefined> {
+  try {
+    const text = await readFile(path, "utf8");
+    return text.trim() ? path : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function openSharedContext(options: OpenBrowserOptions, args: string[]): Promise<BrowserSession> {
+  const browser = await getSharedBrowser(options.headless, args);
+  const statePath = options.profileKey
+    ? join(profileRoot(), safeKey(options.profileKey), "state.json")
+    : undefined;
+  if (statePath) await mkdir(join(profileRoot(), safeKey(options.profileKey!)), { recursive: true });
+
+  const context = await browser.newContext({
+    viewport: options.viewport === undefined ? undefined : options.viewport,
+    userAgent: options.userAgent,
+    locale: options.locale,
+    timezoneId: options.timezone,
+    storageState: statePath ? await readStorageState(statePath) : undefined,
+  });
+  await context.addInitScript({ content: STEALTH_SCRIPT });
+  if (options.blockAssets) await enableAssetBlocking(context);
+  await enableBlocking(context);
+
+  return {
+    browser,
+    context,
+    close: async () => {
+      try {
+        if (statePath) {
+          const state = await context.storageState();
+          await writeFile(statePath, JSON.stringify(state));
+        }
+      } catch {
+        // Persisting login state is best-effort.
+      }
+      await context.close().catch(() => undefined);
+    },
+  };
+}
+
 export async function openBrowser(options: OpenBrowserOptions): Promise<BrowserSession> {
   const args = [...STEALTH_ARGS, ...(options.extraArgs ?? [])];
+  if (options.shared) return openSharedContext(options, args);
 
   if (options.profileKey) {
     const dir = join(profileRoot(), safeKey(options.profileKey));
@@ -93,6 +174,7 @@ export async function openBrowser(options: OpenBrowserOptions): Promise<BrowserS
       args,
     });
     await context.addInitScript({ content: STEALTH_SCRIPT });
+    if (options.blockAssets) await enableAssetBlocking(context);
     await enableBlocking(context);
     return {
       browser: context.browser() ?? undefined,
@@ -111,6 +193,7 @@ export async function openBrowser(options: OpenBrowserOptions): Promise<BrowserS
     timezoneId: options.timezone,
   });
   await context.addInitScript({ content: STEALTH_SCRIPT });
+  if (options.blockAssets) await enableAssetBlocking(context);
   await enableBlocking(context);
   return {
     browser,

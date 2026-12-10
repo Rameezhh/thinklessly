@@ -6,6 +6,7 @@ import type { Step } from "@shared/definition";
 import { autoPayloadFields } from "@shared/fields";
 import { outputIssuesForSteps } from "@shared/outputs";
 import { RecorderReview } from "@/components/automations/recorder-review";
+import { LiveIntentPanel } from "@/components/live/live-intent-panel";
 import { LiveSaveForm } from "@/components/live/live-save";
 import { clearSafeInterstitial, detectProxyFailure, type ProxyFailure } from "@/lib/live/failure";
 import { injectRecorder } from "@/lib/live/inject";
@@ -54,6 +55,7 @@ export function LiveRecorder({ initialUrl, initialName = "", autostart = false, 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const frameRef = useRef<ScramjetFrameLike | null>(null);
   const sessionRef = useRef<LiveRecorderSession | null>(null);
+  const liveSessionIdRef = useRef(`live-${Math.random().toString(36).slice(2, 10)}`);
   const captureDataRef = useRef(captureData);
   const autoStartedRef = useRef(false);
   const watchdogRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -514,6 +516,17 @@ export function LiveRecorder({ initialUrl, initialName = "", autostart = false, 
                 editable
                 onChange={(steps: Step[]) => setSnapshot((current) => ({ ...current, steps }))}
               />
+              <div className="mt-4">
+                <LiveIntentPanel
+                  getDocument={currentDoc}
+                  sessionId={liveSessionIdRef.current}
+                  onAdd={(step) => {
+                    const session = sessionRef.current;
+                    if (!session) return;
+                    if (session.core.pushStep(step)) setSnapshot(session.snapshot());
+                  }}
+                />
+              </div>
               <div className="mt-4">
                 <LiveSaveForm
                   name={name}

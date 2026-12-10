@@ -29,6 +29,11 @@ export type ResolvedLocator = {
   selector: Selector;
 };
 
+export type ResolveOptions = {
+  /** File inputs are commonly hidden behind a styled label, so they only need to be attached. */
+  requireVisible?: boolean;
+};
+
 export async function resolveLocator(
   page: Page,
   selectors: Selector[],
@@ -36,7 +41,9 @@ export async function resolveLocator(
   log: LogFn,
   stepId?: string,
   healStep?: Step,
+  options: ResolveOptions = {},
 ): Promise<ResolvedLocator> {
+  const requireVisible = options.requireVisible ?? true;
   const slice = Math.max(500, Math.min(2500, Math.floor(timeoutMs / selectors.length)));
   const failures: string[] = [];
 
@@ -46,7 +53,7 @@ export async function resolveLocator(
 
     try {
       const locator = toLocator(page, selector).first();
-      await locator.waitFor({ state: "visible", timeout: slice });
+      await locator.waitFor({ state: requireVisible ? "visible" : "attached", timeout: slice });
       await log({
         level: "info",
         message: `Selector ${index + 1}/${selectors.length} matched (${selector.kind}): ${selector.value}`,

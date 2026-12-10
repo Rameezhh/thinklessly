@@ -8,11 +8,14 @@ export default defineConfig({
   resolve: {
     alias: {
       "@shared": path.resolve(root, "shared"),
+      "@worker": path.resolve(root, "worker"),
+      "@agent": path.resolve(root, "agent"),
       "@": path.resolve(root, "src"),
     },
   },
   test: {
     environment: "node",
-    include: ["shared/**/*.test.ts", "worker/**/*.test.ts", "src/**/*.test.ts"],
+    maxWorkers: 2,
+    include: ["shared/**/*.test.ts", "worker/**/*.test.ts", "src/**/*.test.ts", "agent/**/*.test.ts"],
   },
 });

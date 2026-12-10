@@ -1,0 +1,23 @@
+[Unit]
+Description=llama.cpp llama-server (Qwen2.5-1.5B-Instruct Q4_K_M)
+After=network.target
+
+[Service]
+Type=simple
+User=thinklessly
+WorkingDirectory=/opt/thinklessly
+# Internal only: never expose this port publicly.
+ExecStart=/opt/thinklessly/bin/llama-server \
+  -m /opt/thinklessly/data/models/qwen2.5-1.5b-instruct-q4_k_m.gguf \
+  --host 127.0.0.1 --port 8080 \
+  -t 2 -c 2048 --parallel 1 --cache-prompt \
+  --no-webui
+Restart=always
+RestartSec=3
+# ~2 GB cap for the model + KV cache.
+MemoryMax=2G
+Nice=0
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
