@@ -1,6 +1,21 @@
-import { intentSpecSchema, type IntentFilter, type IntentSpec } from "@shared/intent-spec";
+import { findBestArray } from "@shared/api-extract";
+import { isPlainObject } from "@shared/api-values";
+import {
+  intentSpecSchema,
+  type IntentApi,
+  type IntentFilter,
+  type IntentInputBinding,
+  type IntentSpec,
+} from "@shared/intent-spec";
+import type { Selector } from "@shared/selectors";
 import type { ModelClient, JsonSchema } from "./model-client";
 import type { PruneResult, TableInfo } from "./types";
+
+export type NetworkSample = { method?: string; url: string; status?: number; body?: unknown };
+
+export type IntentContext = {
+  network?: NetworkSample[];
+};
 
 export type IntentInference = {
   intent: IntentSpec;
@@ -8,7 +23,61 @@ export type IntentInference = {
   matchedValues: Record<string, string[]>;
   confidence: number;
   needsReview: boolean;
+  /** Suggested run-time input the intent binds to (created along with the step). */
+  field?: { key: string; label: string };
 };
+
+/** Detects a search/query textbox from the pruned elements. */
+function findSearchField(prune: PruneResult): { path: string } | null {
+  let best: { path: string; score: number } | null = null;
+  for (const element of prune.elements) {
+    const haystack = `${element.type} ${element.role} ${element.name} ${element.tag}`.toLowerCase();
+    let score = 0;
+    if (element.role === "searchbox" || element.type === "search") score += 3;
+    if (/search/.test(haystack)) score += 3;
+    if (/query|keyword|find/.test(haystack)) score += 2;
+    if (element.tag === "input" || element.role === "textbox") score += 1;
+    if (score >= 3 && (!best || score > best.score)) best = { path: element.path, score };
+  }
+  return best ? { path: best.path } : null;
+}
+
+function findSearchButton(prune: PruneResult): Selector[] {
+  const button = prune.elements.find(
+    (element) =>
+      (element.tag === "button" || element.role === "button") &&
+      /search|go|find|submit/i.test(`${element.name} ${element.text}`),
+  );
+  return button ? [{ kind: "css", value: button.path }] : [];
+}
+
+/** Picks the largest JSON list response as an API hint for the fetch intent. */
+function apiHintFromNetwork(network?: NetworkSample[]): IntentApi | undefined {
+  if (!network?.length) return undefined;
+  let best: { count: number; api: IntentApi } | undefined;
+  for (const entry of network) {
+    if (entry.body === undefined || (entry.status ?? 200) >= 400) continue;
+    const items = findBestArray(entry.body, [])?.value;
+    if (!items || items.length === 0 || !items.some(isPlainObject)) continue;
+    if (best && items.length <= best.count) continue;
+    let url: URL;
+    try {
+      url = new URL(entry.url);
+    } catch {
+      continue;
+    }
+    best = {
+      count: items.length,
+      api: {
+        method: (entry.method || "GET").toUpperCase(),
+        pathname: url.pathname,
+        origin: url.origin,
+        query: {},
+      },
+    };
+  }
+  return best?.api;
+}
 
 const STATUS_WORDS = [
   "fulfilled",
@@ -148,15 +217,22 @@ function summaryFor(intent: IntentSpec, table: TableInfo): string {
     return intent.type;
   }
   const parts = [`Fetch ${table.headers.slice(0, 4).join(" / ")}`];
+  if (intent.input_bindings.length > 0) parts.push(`search the "${intent.input_bindings[0].field}" input`);
   for (const filter of intent.filters) parts.push(`filter ${filter.field} ${filter.op} ${filter.value}`);
   if (intent.sort) parts.push(`${intent.sort.field} ${intent.sort.direction === "desc" ? "newest first" : "oldest first"}`);
   else if (intent.type === "fetch_latest") parts.push("newest first");
   parts.push(`max ${intent.limit}`);
-  if (intent.pagination.mode === "next_button") parts.push(`pages up to ${intent.pagination.max_pages}`);
+  if (intent.pagination.mode === "until_exhausted") parts.push("all pages");
+  else if (intent.pagination.mode === "next_button") parts.push(`pages up to ${intent.pagination.max_pages}`);
+  if (intent.api) parts.push(`prefer API ${intent.api.method} ${intent.api.pathname}`);
   return parts.join("; ");
 }
 
-export function inferIntentRules(goal: string, prune: PruneResult): IntentInference | null {
+export function inferIntentRules(
+  goal: string,
+  prune: PruneResult,
+  context: IntentContext = {},
+): IntentInference | null {
   const table = pickTable(prune, goal);
   if (!table) return null;
 
@@ -177,6 +253,29 @@ export function inferIntentRules(goal: string, prune: PruneResult): IntentInfere
       : inferSort(goal, table);
   const explicitSort = inferSort(goal, table);
 
+  const wantsAll = /\b(all|every|entire|whole|each)\b/i.test(goal) || /across\s+pages|pagination/i.test(goal);
+  const searchField = findSearchField(prune);
+  const bindSearch =
+    Boolean(searchField) && /search|result|query|keyword|term|whatever|any|input/i.test(goal);
+  const inputBindings: IntentInputBinding[] =
+    searchField && bindSearch
+      ? [
+          {
+            field: "search_term",
+            selectors: [{ kind: "css" as const, value: searchField.path }],
+            submit: findSearchButton(prune),
+          },
+        ]
+      : [];
+  const api = apiHintFromNetwork(context.network);
+
+  const pagination =
+    table.pagination.mode === "next_button"
+      ? wantsAll
+        ? { mode: "until_exhausted" as const, max_pages: 50 }
+        : { mode: "next_button" as const, max_pages: parsePages(goal) }
+      : { mode: "none" as const, max_pages: 1 };
+
   const candidate = {
     type,
     source,
@@ -184,10 +283,9 @@ export function inferIntentRules(goal: string, prune: PruneResult): IntentInfere
     filters,
     sort: explicitSort ?? (type === "fetch_latest" && sort?.field ? sort : undefined),
     limit: parseLimit(goal),
-    pagination:
-      table.pagination.mode === "next_button"
-        ? { mode: "next_button" as const, max_pages: parsePages(goal) }
-        : { mode: "none" as const, max_pages: 1 },
+    pagination,
+    input_bindings: inputBindings,
+    ...(api ? { api } : {}),
     output_schema: { type: "array", items: { type: "object" } },
   };
 
@@ -207,7 +305,8 @@ export function inferIntentRules(goal: string, prune: PruneResult): IntentInfere
     summary: summaryFor(parsed.data, table),
     matchedValues,
     confidence: table.headers.length > 0 ? 0.75 : 0.5,
-    needsReview,
+    needsReview: needsReview || inputBindings.length > 0,
+    field: inputBindings.length > 0 ? { key: "search_term", label: "Search term" } : undefined,
   };
 }
 

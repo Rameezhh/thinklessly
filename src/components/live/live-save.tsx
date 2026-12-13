@@ -2,12 +2,53 @@
 
 import { useActionState } from "react";
 import { importAutomationAction, type ImportAutomationState } from "@/lib/automation-actions";
+import { saveDebugVersionAction, type DebugSaveState } from "@/lib/debug-actions";
 
 const initialState: ImportAutomationState = {};
 
 const primaryButton = "btn btn-dark";
 
 const secondaryButton = "btn btn-outline";
+
+const debugInitial: DebugSaveState = {};
+
+/** Saves the steps from a live debug run as a new version of the automation. */
+export function DebugSaveForm({
+  automationId,
+  stepsJson,
+  canSave,
+}: {
+  automationId: string;
+  stepsJson: string;
+  canSave: boolean;
+}) {
+  const [state, formAction, saving] = useActionState(
+    saveDebugVersionAction.bind(null, automationId),
+    debugInitial,
+  );
+
+  return (
+    <form action={formAction} className="space-y-4">
+      <input type="hidden" name="stepsJson" value={stepsJson} />
+      {state.error ? (
+        <p
+          role="alert"
+          className="whitespace-pre-line rounded-xl border border-[#F2C5C0] bg-[#FDE8E6] px-4 py-3 text-sm text-[#B42318]"
+        >
+          {state.error}
+        </p>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-3">
+        <button type="submit" disabled={saving || !canSave} className={primaryButton}>
+          {saving ? "Saving..." : "Save fixed automation"}
+        </button>
+        <span className="text-[12px] text-[#5C6070]">
+          Saves the flow you just fixed as a new version. You can re-run it right after.
+        </span>
+      </div>
+    </form>
+  );
+}
 
 export function LiveSaveForm({
   name,

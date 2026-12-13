@@ -2,6 +2,9 @@ import { resolve } from "node:path";
 import type { AutomationDefinition, Step } from "../shared/definition";
 import { runAutomation } from "../worker/runner";
 
+// Keep this smoke deterministic (no model calls).
+process.env.AGENT_ENABLED = "false";
+
 const html = `<!doctype html><html><body>
   <button id="buy-1" type="button" onclick="document.getElementById('status').textContent='clicked'">Add to cart</button>
   <p id="status">idle</p>

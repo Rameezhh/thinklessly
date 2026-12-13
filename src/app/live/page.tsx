@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
+import { parseDefinition, type Step } from "@shared/definition";
 import { PageLoading } from "@/components/dashboard/page-loading";
 import { LiveRecorder } from "@/components/live/live-recorder";
+import { findAutomation } from "@/lib/ownership";
 import { requireUser } from "@/lib/session";
 
 export const metadata: Metadata = {
@@ -13,6 +15,8 @@ type SearchParams = Promise<{
   name?: string;
   autostart?: string;
   fullscreen?: string;
+  automationId?: string;
+  mode?: string;
 }>;
 
 export default function LivePage({ searchParams }: { searchParams: SearchParams }) {
@@ -26,10 +30,26 @@ export default function LivePage({ searchParams }: { searchParams: SearchParams 
 async function LiveContent({ searchParams }: { searchParams: SearchParams }) {
   const user = await requireUser();
   const params = await searchParams;
-  const url = typeof params.url === "string" ? params.url : "";
-  const name = typeof params.name === "string" ? params.name : "";
+  let url = typeof params.url === "string" ? params.url : "";
+  let name = typeof params.name === "string" ? params.name : "";
   const autostart = params.autostart === "1";
   const fullscreen = params.fullscreen === "1";
+  const automationId = params.mode === "debug" && typeof params.automationId === "string" ? params.automationId : "";
+  let debugSteps: Step[] | undefined;
+
+  if (automationId) {
+    const automation = await findAutomation(user.teamId, automationId);
+    if (automation?.currentVersion) {
+      try {
+        const definition = parseDefinition(automation.currentVersion.definition);
+        debugSteps = definition.steps;
+        url = definition.startUrl;
+        name = name || automation.name;
+      } catch {
+        // Fall back to the provided URL when the stored definition is invalid.
+      }
+    }
+  }
 
   if (user.teamStatus !== "ACTIVE" || !user.allowRecording) {
     return (
@@ -42,7 +62,16 @@ async function LiveContent({ searchParams }: { searchParams: SearchParams }) {
   }
 
   if (fullscreen) {
-    return <LiveRecorder initialUrl={url} initialName={name} autostart={autostart} fullscreen />;
+    return (
+      <LiveRecorder
+        initialUrl={url}
+        initialName={name}
+        autostart={autostart}
+        fullscreen
+        automationId={automationId || undefined}
+        debugSteps={debugSteps}
+      />
+    );
   }
 
   return (

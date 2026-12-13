@@ -1,7 +1,20 @@
-# TRAINING.md — in-house LoRA for Qwen2.5-1.5B-Instruct
+# TRAINING.md — in-house LoRA for Qwen2.5-Instruct (1.5B / 3B)
 
 Do **not** train on the VM. Train on a PC or free Colab GPU, export GGUF, and serve the
 adapter with `llama-server --lora`.
+
+The deployed model is **Qwen2.5-3B-Instruct Q4_K_M** (see
+`deploy/systemd/llama-server-oracle.service`). Train against the same base so the adapter
+loads cleanly.
+
+## Tasks the model is trained for
+
+1. **decide** — pick one page action from the numbered elements (existing).
+2. **edit** — turn a plain-language instruction + the current steps into a JSON edit
+   program (`agent/edit-ops.ts`). Logged with `action = "edit"`.
+3. **distill** — (evidence-first today) the runner records heals/AI actions and
+   `agent/distiller.ts` folds them back into the automation; this becomes another
+   supervised task once enough traces accumulate.
 
 ## 1. Prompting first
 
@@ -18,9 +31,10 @@ element/value/reason, layer, verified, latency). Only rows with
 ## 3. Export datasets
 
 ```bash
-pnpm exec node scripts/export_training.js --out data/training/verified.jsonl
-pnpm exec node scripts/synth_examples.js --out data/training/synthetic.jsonl
-cat data/training/verified.jsonl data/training/synthetic.jsonl > data/training/all.jsonl
+pnpm training:export  # data/training/verified.jsonl (decide task)
+pnpm training:synth   # data/training/synthetic.jsonl (decide task)
+pnpm training:edit    # data/training/edit.jsonl    (edit task)
+cat data/training/verified.jsonl data/training/synthetic.jsonl data/training/edit.jsonl > data/training/all.jsonl
 ```
 
 Each line is chat-format: `{"messages":[system,user,assistant]}`.

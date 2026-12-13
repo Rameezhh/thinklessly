@@ -63,6 +63,7 @@ export async function runGoal(options: GoalRunOptions): Promise<GoalRunResult> {
         history,
         priority: options.priority ?? "api",
         timeoutMs: config.callTimeoutMs,
+        compact: true,
       });
     } catch (error) {
       await logAgentDecision({

@@ -177,11 +177,49 @@ export const extractFieldSchema: z.ZodType<ExtractField> = z.lazy(() =>
   ]),
 );
 
+/**
+ * Optional row filter applied after extraction (across pages). The value can be
+ * a literal or come from a run-time field (for example a "Find" input).
+ */
+export const extractionFilterSchema = z.object({
+  field: z.string().max(80).default("any"),
+  valueFrom: z.enum(["field", "literal"]).default("field"),
+  fieldKey: z.string().max(60).optional(),
+  literal: z.string().max(200).optional(),
+  op: z.enum(["contains", "equals", "startsWith"]).default("contains"),
+  caseSensitive: z.boolean().default(false),
+});
+export type ExtractionFilter = z.infer<typeof extractionFilterSchema>;
+
 const extractStructuredStepSchema = z.object({
   ...stepBase,
   type: z.literal("extractStructured"),
   selectors: selectorsSchema,
   root: extractFieldSchema,
+  filter: extractionFilterSchema.optional(),
+  /**
+   * When set, the runner accumulates rows across pages (Next button, the
+   * recorded `next` selectors, an infinite-scroll page, or a "load more"
+   * control) and de-duplicates them.
+   *
+   * - `next_button` (default): click Next until no new rows appear.
+   * - `scroll`: scroll (window and any inner scroll container) until the row
+   *   count reaches `minRows`, stops growing, or `maxIterations` is hit.
+   * - `load_more`: click a "Load more"/"Show more" control until done.
+   */
+  pagination: z
+    .object({
+      mode: z.enum(["next_button", "scroll", "load_more"]).optional(),
+      next: selectorsSchema.optional(),
+      maxPages: z.number().int().min(1).max(200).default(50),
+      /** Scroll/load until at least this many rows are collected. */
+      minRows: z.number().int().min(1).max(100000).optional(),
+      /** Hard cap on scroll/load attempts (safety); defaults to 60 at run time. */
+      maxIterations: z.number().int().min(1).max(1000).optional(),
+      /** Stop after this many attempts with no new rows; defaults to 2 at run time. */
+      stopWhenNoGrowth: z.number().int().min(1).max(20).optional(),
+    })
+    .optional(),
 });
 
 export const pathSegmentSchema = z.union([z.string().max(200), z.number().int()]);
@@ -238,6 +276,18 @@ const extractApiStepSchema = z.object({
    * Every run reuses it so key names, ordering and types stay stable.
    */
   outputSchema: normalizePlanSchema.optional(),
+  /**
+   * Replays the request with an incrementing query parameter (page/offset/...)
+   * and accumulates rows until a page returns nothing new.
+   */
+  pagination: z
+    .object({
+      param: z.string().max(40).default("page"),
+      start: z.number().int().min(0).max(1_000_000).default(1),
+      maxPages: z.number().int().min(1).max(200).default(50),
+    })
+    .optional(),
+  filter: extractionFilterSchema.optional(),
 });
 export type ExtractApiStep = z.infer<typeof extractApiStepSchema>;
 
@@ -377,6 +427,10 @@ export const automationDefinitionSchema = z
   .object({
     version: z.number().int().positive(),
     startUrl: httpUrlSchema,
+    /** Plain-language goal, authored by the AI and editable by the user. */
+    intent: z.string().max(4000).optional(),
+    /** When pending, the next run is an AI review pass that the pilot watches closely. */
+    aiReview: z.object({ pending: z.boolean().default(false) }).optional(),
     fields: z.array(fieldSchema).default([]),
     steps: z.array(stepSchema),
     settings: settingsSchema.default({

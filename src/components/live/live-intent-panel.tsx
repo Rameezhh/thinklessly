@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import { intentSpecSchema, type IntentSpec } from "@shared/intent-spec";
-import type { NewStep } from "@shared/recorder-core";
 import { pruneLiveFrame } from "@/lib/live/prune";
 
 type Inference = {
@@ -11,13 +10,24 @@ type Inference = {
   matchedValues: Record<string, string[]>;
   needsReview: boolean;
   confidence: number;
+  field?: { key: string; label: string };
   layer?: string;
+};
+
+type Sample = { method?: string; url: string; status?: number; body?: unknown };
+
+export type AddIntentInfo = {
+  outputKey?: string;
+  label: string;
+  field?: { key: string; label: string };
 };
 
 type Props = {
   getDocument: () => Document | null;
+  getSteps?: () => unknown[];
+  getNetwork?: () => Sample[];
   sessionId?: string;
-  onAdd: (step: NewStep) => void;
+  onAddIntent: (intent: IntentSpec, info: AddIntentInfo) => void;
 };
 
 function outputKeyFor(intent: IntentSpec): string | undefined {
@@ -27,7 +37,25 @@ function outputKeyFor(intent: IntentSpec): string | undefined {
   return undefined;
 }
 
-export function LiveIntentPanel({ getDocument, sessionId, onAdd }: Props) {
+/** Keeps the request small: JSON bodies only, newest last, capped in size. */
+function sanitizeNetwork(entries: Sample[]): Sample[] {
+  const out: Sample[] = [];
+  for (const entry of entries.slice(-40)) {
+    if (entry.body === undefined) continue;
+    let serialized: string;
+    try {
+      serialized = JSON.stringify(entry.body);
+    } catch {
+      continue;
+    }
+    if (serialized.length > 20_000) continue;
+    out.push({ method: entry.method, url: entry.url, status: entry.status, body: entry.body });
+    if (out.length >= 20) break;
+  }
+  return out;
+}
+
+export function LiveIntentPanel({ getDocument, getSteps, getNetwork, sessionId, onAddIntent }: Props) {
   const [goal, setGoal] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -39,7 +67,7 @@ export function LiveIntentPanel({ getDocument, sessionId, onAdd }: Props) {
     setError(null);
     setAdded(false);
     if (!goal.trim()) {
-      setError("Describe what you want, for example: all fulfilled orders from last week.");
+      setError("Describe what you want, for example: get ALL search results for whatever I type.");
       return;
     }
     const prune = pruneLiveFrame(getDocument());
@@ -52,7 +80,13 @@ export function LiveIntentPanel({ getDocument, sessionId, onAdd }: Props) {
       const response = await fetch("/api/agent/intent", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ goal: goal.trim(), prune, sessionId }),
+        body: JSON.stringify({
+          goal: goal.trim(),
+          prune,
+          sessionId,
+          steps: getSteps?.() ?? [],
+          network: sanitizeNetwork(getNetwork?.() ?? []),
+        }),
       });
       const data = (await response.json()) as Inference & { error?: string };
       if (!response.ok) {
@@ -77,13 +111,10 @@ export function LiveIntentPanel({ getDocument, sessionId, onAdd }: Props) {
       setError("The intent JSON is invalid. Fix it before adding.");
       return;
     }
-    const outputKey = outputKeyFor(parsedIntent);
-    onAdd({
-      type: "intent",
-      intent: parsedIntent,
-      ...(outputKey ? { outputKey } : {}),
+    onAddIntent(parsedIntent, {
+      outputKey: outputKeyFor(parsedIntent),
       label: result?.summary ? `Intent: ${result.summary}` : `Intent: ${parsedIntent.type}`,
-      criticality: "required",
+      field: result?.field,
     });
     setAdded(true);
   }
@@ -91,14 +122,14 @@ export function LiveIntentPanel({ getDocument, sessionId, onAdd }: Props) {
   return (
     <div className="card mb-4 p-4">
       <div className="flex items-center justify-between gap-3">
-        <h3 className="display text-[18px] tracking-[-0.02em]">Describe a goal (optional)</h3>
+        <h3 className="display text-[18px] tracking-[-0.02em]">Describe the goal</h3>
         <span className="rounded-full bg-[#F1F0EB] px-2 py-0.5 text-[11px] font-medium text-[#5C6070]">
-          Agent
+          AI intent
         </span>
       </div>
       <p className="mt-1 text-[13px] leading-relaxed text-[#5C6070]">
-        Turn a plain-language goal into a replayable intent. Nothing is saved until you review and
-        confirm.
+        Tell the AI what the automation is really for. It maps the page, the steps you recorded and the
+        captured API responses into a replayable intent. Nothing is saved until you confirm.
       </p>
 
       <div className="mt-3 flex flex-col gap-2 sm:flex-row">
@@ -107,7 +138,7 @@ export function LiveIntentPanel({ getDocument, sessionId, onAdd }: Props) {
           value={goal}
           maxLength={2000}
           onChange={(event) => setGoal(event.target.value)}
-          placeholder="get all fulfilled orders from last week"
+          placeholder="get ALL search results (every page) for whatever I type in search"
           className="field"
         />
         <button type="button" onClick={() => void infer()} disabled={loading} className="btn btn-dark shrink-0">
@@ -128,6 +159,13 @@ export function LiveIntentPanel({ getDocument, sessionId, onAdd }: Props) {
             {result.summary}
             {result.layer ? <span className="ml-2 text-[#8A8F9C]">({result.layer})</span> : null}
           </div>
+
+          {result.field ? (
+            <div className="rounded-xl border border-[#CFE58A] bg-[#FAFDEB] px-3 py-2 text-[12px] text-[#3F5A00]">
+              Adds a run-time input <span className="mono">{result.field.key}</span> so the search works for
+              any value on every run.
+            </div>
+          ) : null}
 
           {Object.keys(result.matchedValues).length > 0 ? (
             <div className="rounded-xl border border-[#CFE58A] bg-[#FAFDEB] px-3 py-2 text-[12px] text-[#3F5A00]">

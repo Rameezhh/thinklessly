@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { PlaywrightBlocker } from "@ghostery/adblocker-playwright";
 import { chromium, type Browser, type BrowserContext } from "playwright";
@@ -38,6 +38,11 @@ export type OpenBrowserOptions = {
   shared?: boolean;
   /** Block images/fonts/media/trackers (headless API runs). */
   blockAssets?: boolean;
+  /**
+   * Persist cookies/localStorage to disk. Defaults to false (env BROWSER_PERSIST):
+   * every run is ephemeral and its profile is wiped when it ends.
+   */
+  keepSession?: boolean;
 };
 
 function profileRoot(): string {
@@ -46,6 +51,23 @@ function profileRoot(): string {
 
 function safeKey(value: string): string {
   return value.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 80) || "default";
+}
+
+/** Opt-in persistence. Off unless BROWSER_PERSIST=true. */
+export function persistEnabled(): boolean {
+  return process.env.BROWSER_PERSIST === "true";
+}
+
+/** Deletes one automation/session profile directory. No-op when persistence is on. */
+export async function wipeProfile(profileKey?: string): Promise<void> {
+  if (!profileKey || persistEnabled()) return;
+  await rm(join(profileRoot(), safeKey(profileKey)), { recursive: true, force: true }).catch(() => undefined);
+}
+
+/** Deletes every stored profile. Used at worker boot so nothing survives a crash. */
+export async function wipeAllProfiles(): Promise<void> {
+  if (persistEnabled()) return;
+  await rm(profileRoot(), { recursive: true, force: true }).catch(() => undefined);
 }
 
 let blockerPromise: Promise<PlaywrightBlocker | null> | undefined;
@@ -125,7 +147,8 @@ async function readStorageState(path: string): Promise<string | undefined> {
 
 async function openSharedContext(options: OpenBrowserOptions, args: string[]): Promise<BrowserSession> {
   const browser = await getSharedBrowser(options.headless, args);
-  const statePath = options.profileKey
+  const keepSession = options.keepSession ?? persistEnabled();
+  const statePath = options.profileKey && keepSession
     ? join(profileRoot(), safeKey(options.profileKey), "state.json")
     : undefined;
   if (statePath) await mkdir(join(profileRoot(), safeKey(options.profileKey!)), { recursive: true });
@@ -162,7 +185,8 @@ export async function openBrowser(options: OpenBrowserOptions): Promise<BrowserS
   const args = [...STEALTH_ARGS, ...(options.extraArgs ?? [])];
   if (options.shared) return openSharedContext(options, args);
 
-  if (options.profileKey) {
+  const keepSession = options.keepSession ?? persistEnabled();
+  if (options.profileKey && keepSession) {
     const dir = join(profileRoot(), safeKey(options.profileKey));
     await mkdir(dir, { recursive: true });
     const context = await chromium.launchPersistentContext(dir, {

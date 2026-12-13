@@ -1,13 +1,31 @@
 import { stat } from "node:fs/promises";
 import { resolve, sep } from "node:path";
 import type { Page } from "playwright";
+import type { ApiMatch } from "@shared/definition";
+import { findBestArray, shapeApiBody } from "@shared/api-extract";
+import { buildFields } from "@shared/api-fields";
+import type { DomSnapshot } from "@shared/api-match";
 import { isFetchIntent, type FetchIntent, type IntentSpec } from "@shared/intent-spec";
 import { detectTables, columnKey } from "./table-detector";
 import { extractTable } from "./extractor";
 import { resolveLocator } from "../worker/runner/selectors";
 import { settleAfterAction } from "../worker/runner/settle";
 import { dedupeRows, filterRows, sortRows, verifyRows, validateSchema } from "./verify";
+import type { NetworkCollector } from "../worker/network/collector";
 import type { TableInfo } from "./types";
+
+/** Safety cap when paginating "until exhausted". */
+const MAX_ALL_PAGES = 100;
+
+export type IntentRunContext = {
+  timeoutMs?: number;
+  /** Resolves a run-time input field to its value (from @shared/definition fields). */
+  resolveField?: (key: string) => { value: string; secret: boolean };
+  /** Passive network log so an API response can be read without replaying it. */
+  network?: NetworkCollector;
+  networkCursor?: number;
+  log?: (level: "info" | "warn" | "error", message: string) => void | Promise<void>;
+};
 
 const ALLOWED_EXTENSIONS = new Set(["pdf", "png", "jpg", "jpeg", "csv", "txt", "json", "xlsx", "docx", "zip"]);
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
@@ -56,36 +74,116 @@ function toRowField(table: TableInfo | null, field: string): string {
   return index >= 0 ? columnKey(table.headers[index] ?? field, index) : columnKey(field, 0);
 }
 
-async function runFetch(page: Page, intent: FetchIntent): Promise<IntentRunResult> {
+function intentApiMatch(intent: FetchIntent): ApiMatch | null {
+  if (!intent.api) return null;
+  return {
+    method: intent.api.method.toUpperCase(),
+    pathname: intent.api.pathname,
+    origin: intent.api.origin,
+    query: intent.api.query ?? {},
+  };
+}
+
+/** Reads a list of rows straight out of a JSON response body. */
+function rowsFromApi(body: unknown, limit: number): Array<Record<string, unknown>> | null {
+  const items = findBestArray(body, [])?.value;
+  if (!items || items.length === 0) return null;
+  const fields = buildFields(items, { headers: [], rows: [] } as unknown as DomSnapshot);
+  const shaped = shapeApiBody(body, {
+    shape: "list",
+    path: [],
+    fields,
+    keySource: "response",
+    flatten: true,
+    dropEmpty: true,
+    limit,
+  });
+  return Array.isArray(shaped) ? (shaped as Array<Record<string, unknown>>) : null;
+}
+
+/** Types each bound run-time value into its control and submits the search. */
+async function applyInputBindings(page: Page, intent: FetchIntent, ctx: IntentRunContext): Promise<void> {
+  const timeoutMs = ctx.timeoutMs ?? 15000;
+  for (const binding of intent.input_bindings) {
+    const value = ctx.resolveField?.(binding.field).value ?? "";
+    const { locator } = await resolveLocator(page, binding.selectors, timeoutMs, () => undefined);
+    await locator.fill(value, { timeout: timeoutMs });
+    if (binding.submit.length > 0) {
+      const { locator: submit } = await resolveLocator(page, binding.submit, timeoutMs, () => undefined);
+      await submit.click({ timeout: timeoutMs });
+    } else {
+      await locator.press("Enter", { timeout: timeoutMs }).catch(() => undefined);
+    }
+    await settleAfterAction(page, timeoutMs);
+  }
+}
+
+async function runFetch(page: Page, intent: FetchIntent, ctx: IntentRunContext): Promise<IntentRunResult> {
   const outputs: Record<string, unknown> = {};
-  const maxPages = intent.pagination.mode === "next_button" ? intent.pagination.max_pages : 1;
+  const exhaustive = intent.pagination.mode === "until_exhausted";
+  const wantsPaging = exhaustive || intent.pagination.mode === "next_button";
+  const maxPages = exhaustive ? MAX_ALL_PAGES : intent.pagination.mode === "next_button" ? intent.pagination.max_pages : 1;
   const collected: Array<Record<string, unknown>> = [];
   let pagesVisited = 0;
   let lastNextPath: string | undefined;
   let lastTable: TableInfo | null = null;
 
-  for (let pageIndex = 0; pageIndex < maxPages; pageIndex += 1) {
-    const table = await chooseTable(page, intent);
-    if (!table) {
-      return { status: "FAILED", outputs, meta: { pagesVisited, error: "No table matched the intent source." }, error: "No table found" };
+  if (intent.input_bindings.length > 0) {
+    try {
+      await applyInputBindings(page, intent, ctx);
+    } catch (error) {
+      return { status: "FAILED", outputs, meta: { pagesVisited }, error: `Could not submit the search: ${message(error)}` };
     }
-    lastTable = table;
-    const extracted = await extractTable(page, table, {}, { limit: intent.limit * Math.max(1, maxPages) });
-    if (!extracted.ok || !extracted.rows) {
-      return { status: "FAILED", outputs, meta: { pagesVisited }, error: extracted.error ?? "Extraction failed" };
-    }
-    collected.push(...extracted.rows);
-    pagesVisited += 1;
+  }
 
-    if (intent.pagination.mode !== "next_button" || pageIndex + 1 >= maxPages) break;
-    const nextPath = table.pagination.nextPath;
-    if (!nextPath || nextPath === lastNextPath) break;
-    lastNextPath = nextPath;
-    const next = page.locator(nextPath).first();
-    const visible = await next.isVisible().catch(() => false);
-    if (!visible) break;
-    await next.click({ timeout: 5000 }).catch(() => undefined);
-    await settleAfterAction(page, 8000);
+  const apiMatch = intentApiMatch(intent);
+
+  for (let pageIndex = 0; pageIndex < maxPages; pageIndex += 1) {
+    if (pageIndex > 0 && lastTable?.pagination.nextPath) {
+      const nextPath = lastTable.pagination.nextPath;
+      if (nextPath === lastNextPath) break;
+      lastNextPath = nextPath;
+      const next = page.locator(nextPath).first();
+      const visible = await next.isVisible().catch(() => false);
+      if (!visible) break;
+      await next.click({ timeout: 5000 }).catch(() => undefined);
+      await settleAfterAction(page, 8000);
+    }
+
+    const before = collected.length;
+    let rows: Array<Record<string, unknown>> | null = null;
+
+    if (apiMatch && ctx.network) {
+      const since = pageIndex === 0 ? ctx.networkCursor ?? Date.now() - 15000 : Date.now() - 15000;
+      const entry = await ctx.network.waitForApiMatch(apiMatch, since, Math.min(ctx.timeoutMs ?? 15000, 10000));
+      if (entry?.body !== undefined) rows = rowsFromApi(entry.body, intent.limit * Math.max(1, maxPages));
+      if (rows) await ctx.log?.("info", `Intent read API ${apiMatch.method} ${apiMatch.pathname} (${rows.length} row(s))`);
+    }
+
+    if (!rows) {
+      const table = await chooseTable(page, intent);
+      if (!table) {
+        if (pagesVisited === 0) {
+          return { status: "FAILED", outputs, meta: { pagesVisited }, error: "No table matched the intent source." };
+        }
+        break;
+      }
+      lastTable = table;
+      const extracted = await extractTable(page, table, {}, { limit: intent.limit * Math.max(1, maxPages) });
+      if (!extracted.ok || !extracted.rows) {
+        if (pagesVisited === 0) {
+          return { status: "FAILED", outputs, meta: { pagesVisited }, error: extracted.error ?? "Extraction failed" };
+        }
+        break;
+      }
+      rows = extracted.rows;
+    }
+
+    collected.push(...rows);
+    pagesVisited += 1;
+    if (!wantsPaging) break;
+    // Stop "until exhausted" once a page adds nothing new (last page reached).
+    if (exhaustive && pageIndex > 0 && collected.length === before) break;
   }
 
   const rowsFound = collected.length;
@@ -202,10 +300,11 @@ async function runVerify(page: Page, intent: Extract<IntentSpec, { type: "verify
 export async function runIntent(
   page: Page,
   intent: IntentSpec,
-  options: { timeoutMs?: number } = {},
+  options: IntentRunContext = {},
 ): Promise<IntentRunResult> {
   const timeoutMs = options.timeoutMs ?? 15000;
-  if (isFetchIntent(intent)) return runFetch(page, intent);
+  const ctx: IntentRunContext = { ...options, timeoutMs };
+  if (isFetchIntent(intent)) return runFetch(page, intent, ctx);
   if (intent.type === "upload") return runUpload(page, intent, timeoutMs);
   if (intent.type === "click_flow") return runClickFlow(page, intent, timeoutMs);
   if (intent.type === "verify") return runVerify(page, intent, timeoutMs);

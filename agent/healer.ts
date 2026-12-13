@@ -29,7 +29,7 @@ export async function healWithAgent(
   options: { client?: ModelClient; timeoutMs?: number; stepId?: string } = {},
 ): Promise<ResolvedElement | null> {
   const healed = await healLocator(page, step, log, options.stepId).catch(() => null);
-  if (healed) return { locator: healed.locator, layer: "rules", confidence: 0.6 };
+  if (healed) return { locator: healed.locator, layer: "rules", confidence: 0.6, selector: healed.selector?.value };
 
   if (!options.client) return null;
 
@@ -43,6 +43,7 @@ export async function healWithAgent(
     history: [],
     priority: "api",
     timeoutMs,
+    compact: true,
   }).catch(() => null);
   if (!decision || decision.action === "done" || decision.action === "fail" || decision.element === undefined) {
     return null;
@@ -62,5 +63,5 @@ export async function healWithAgent(
     message: `Healed step with the LLM (${element.role} "${element.name}")`,
     stepId: options.stepId,
   });
-  return { locator, layer: "llm", confidence: 0.5 };
+  return { locator, layer: "llm", confidence: 0.5, selector: element.path };
 }

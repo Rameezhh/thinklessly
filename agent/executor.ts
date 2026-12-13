@@ -42,14 +42,28 @@ export async function executeDecision(
         await locator!.fill(decision.value ?? "", { timeout: timeoutMs });
         await settleAfterAction(page, timeoutMs);
         return { ok: true };
-      case "select":
-        await locator!.selectOption(decision.value ?? "", { timeout: timeoutMs });
+      case "select": {
+        // A list/tile row may be described as an option; "selecting" it means
+        // clicking it. Only real <select> elements use selectOption.
+        if (element && element.tag !== "select") {
+          await locator!.click({ timeout: timeoutMs });
+        } else {
+          await locator!.selectOption(decision.value ?? "", { timeout: timeoutMs });
+        }
         await settleAfterAction(page, timeoutMs);
         return { ok: true };
+      }
       case "upload":
         if (!decision.value) return { ok: false, error: "Upload requires a file reference." };
         await locator!.setInputFiles(decision.value, { timeout: timeoutMs });
         await settleAfterAction(page, timeoutMs);
+        return { ok: true };
+      case "press":
+        await locator!.press(decision.value ?? "Enter", { timeout: timeoutMs });
+        await settleAfterAction(page, timeoutMs);
+        return { ok: true };
+      case "hover":
+        await locator!.hover({ timeout: timeoutMs });
         return { ok: true };
       case "wait":
         await page.waitForTimeout(Math.min(timeoutMs, 1000));

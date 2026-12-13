@@ -12,6 +12,9 @@ Rules:
 - Use "done" when the goal is already satisfied.
 - Use "fail" when no listed element can make progress.
 - Never navigate to a new domain, download, or pay unless the goal explicitly allows it.
+- If an action was already tried and did not work, choose a DIFFERENT element or action. Never repeat the same failed action.
+- When a dialog lists options (radio buttons, checkboxes, tiles, list rows), select the right option FIRST, then click its Continue/Accept/Confirm button.
+- Read the dialog text and the element names to decide what is required before acting.
 - Keep "reason" under 160 characters. Do not echo secrets.`;
 
 export type FewShot = { user: string; assistant: string };

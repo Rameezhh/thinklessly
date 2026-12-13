@@ -38,7 +38,9 @@ export async function POST(request: Request) {
   const parsed = intentBodySchema.safeParse(payload);
   if (!parsed.success) return json({ error: parsed.error.issues[0]?.message ?? "Invalid request." }, 400);
 
-  const base = inferIntentRules(parsed.data.goal, parsed.data.prune);
+  const base = inferIntentRules(parsed.data.goal, parsed.data.prune, {
+    network: parsed.data.network,
+  });
   if (!base) {
     return json({ error: "No table or list was found to infer an intent from." }, 422);
   }
@@ -48,17 +50,23 @@ export async function POST(request: Request) {
   let result = base;
   let layer = "rules";
   const ambiguous = base.needsReview || (base.intent.type === "fetch_filtered" && base.intent.filters.length === 0);
-  if (ambiguous) {
-    const refined = await refineIntentWithLlm(
-      createAgentClient(config),
-      parsed.data.goal,
-      parsed.data.prune,
-      base,
-      config.callTimeoutMs,
-    );
-    if (refined !== base) {
-      result = refined;
-      layer = "llm";
+  if (ambiguous && config.enabled) {
+    // Only reach for the model when it is actually running, so a missing local
+    // server never stalls the live panel waiting on a timeout.
+    const client = createAgentClient(config);
+    const health = await client.health().catch(() => ({ ok: false, latencyMs: 0 }));
+    if (health.ok) {
+      const refined = await refineIntentWithLlm(
+        client,
+        parsed.data.goal,
+        parsed.data.prune,
+        base,
+        config.callTimeoutMs,
+      );
+      if (refined !== base) {
+        result = refined;
+        layer = "llm";
+      }
     }
   }
 
@@ -80,6 +88,7 @@ export async function POST(request: Request) {
     matchedValues: result.matchedValues,
     needsReview: result.needsReview,
     confidence: result.confidence,
+    field: result.field,
     layer,
   });
 }

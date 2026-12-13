@@ -3,6 +3,9 @@ export type AgentConfig = {
   intentEnabled: boolean;
   healEnabled: boolean;
   goalEnabled: boolean;
+  /** Mid-run AI supervisor: act on detours/errors using the user's objective. */
+  pilotEnabled: boolean;
+  pilotMaxActions: number;
   model: string;
   loraPath: string | null;
   llamaUrl: string;
@@ -35,6 +38,8 @@ export function agentConfig(env: Record<string, string | undefined> = process.en
     intentEnabled: flag(env.AGENT_ENABLED) && env.AGENT_INTENT_ENABLED !== "false",
     healEnabled: flag(env.AGENT_ENABLED) && env.AGENT_HEAL_ENABLED !== "false",
     goalEnabled: flag(env.AGENT_ENABLED) && env.AGENT_GOAL_ENABLED !== "false",
+    pilotEnabled: flag(env.AGENT_ENABLED) && env.AGENT_PILOT_ENABLED !== "false",
+    pilotMaxActions: int(env.AGENT_PILOT_MAX_ACTIONS, 3),
     model,
     loraPath: env.AGENT_LORA_PATH?.trim() || null,
     llamaUrl: (env.AGENT_LLAMA_URL?.trim() || "http://127.0.0.1:8080").replace(/\/+$/, ""),

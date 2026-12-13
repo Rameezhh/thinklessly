@@ -5,7 +5,7 @@ import { resolveLocator } from "./selectors";
 import { extractStructured } from "./structured";
 import type { StepContext } from "./types";
 
-async function replayRequest(step: ExtractApiStep, ctx: StepContext): Promise<unknown> {
+async function replayUrl(url: string, step: ExtractApiStep, ctx: StepContext): Promise<unknown> {
   const headers: Record<string, string> = {};
   for (const header of step.request.headers) headers[header.name] = header.value;
   if (step.request.body && step.request.bodyType === "json" && !headers["content-type"]) {
@@ -30,14 +30,14 @@ async function replayRequest(step: ExtractApiStep, ctx: StepContext): Promise<un
         }
       },
       {
-        url: step.request.url,
+        url,
         method: step.request.method,
         headers,
         body: step.request.body,
       },
     );
   } catch {
-    const response = await ctx.page.context().request.fetch(step.request.url, {
+    const response = await ctx.page.context().request.fetch(url, {
       method: step.request.method,
       headers,
       data: step.request.body,
@@ -51,6 +51,61 @@ async function replayRequest(step: ExtractApiStep, ctx: StepContext): Promise<un
       return text;
     }
   }
+}
+
+async function replayRequest(step: ExtractApiStep, ctx: StepContext): Promise<unknown> {
+  return replayUrl(step.request.url, step, ctx);
+}
+
+function withPageParam(url: string, param: string, value: number): string {
+  try {
+    const next = new URL(url);
+    next.searchParams.set(param, String(value));
+    return next.toString();
+  } catch {
+    return url;
+  }
+}
+
+/** Replays the request page by page, accumulating and de-duplicating rows. */
+async function runApiPaginated(step: ExtractApiStep, ctx: StepContext): Promise<unknown> {
+  const pagination = step.pagination;
+  if (!pagination) throw new Error("API pagination is not configured.");
+  const rows: unknown[] = [];
+  const seen = new Set<string>();
+  let previous = -1;
+
+  for (let index = 0; index < pagination.maxPages; index += 1) {
+    const url = withPageParam(step.request.url, pagination.param, pagination.start + index);
+    let body: unknown;
+    try {
+      body = await replayUrl(url, step, ctx);
+    } catch {
+      break;
+    }
+    const shaped = shapeApiBody(body, step);
+    if (!Array.isArray(shaped)) break;
+    for (const row of shaped) {
+      const signature = JSON.stringify(row);
+      if (!seen.has(signature)) {
+        seen.add(signature);
+        rows.push(row);
+      }
+    }
+    if (rows.length === previous) break;
+    previous = rows.length;
+    if (shaped.length === 0) break;
+  }
+
+  if (rows.length === 0) {
+    throw new Error(`Could not load API response ${step.request.method} ${step.request.url}`);
+  }
+  await ctx.log(
+    "info",
+    `API ${step.request.method} ${step.match.pathname} -> "${step.outputKey}" (${rows.length} rows, paginated)`,
+    step.id,
+  );
+  return finalize(step, rows, ctx, "api", " (paginated)");
 }
 
 async function mergeDomFields(step: ExtractApiStep, rows: unknown, ctx: StepContext): Promise<unknown> {
@@ -82,6 +137,8 @@ async function mergeDomFields(step: ExtractApiStep, rows: unknown, ctx: StepCont
 }
 
 export async function runApiExtract(step: ExtractApiStep, ctx: StepContext): Promise<unknown> {
+  if (step.pagination) return runApiPaginated(step, ctx);
+
   const since = ctx.networkCursor ?? 0;
   const isGet = step.request.method === "GET";
   const grace = isGet ? 3000 : 8000;

@@ -76,7 +76,7 @@ function SingleKeyEditor({
   );
 }
 
-export function RecorderReview({ steps, fields, previews, previewTotals, editable, onChange }: Props) {
+export function RecorderReview({ steps, previews, previewTotals, editable, onChange }: Props) {
   const issues = outputIssuesForSteps(steps);
 
   return (
@@ -237,25 +237,6 @@ export function RecorderReview({ steps, fields, previews, previewTotals, editabl
           })}
         </ol>
       )}
-
-      {fields.length > 0 ? (
-        <div className="mt-4 rounded-2xl border border-[#E5E4DE] bg-[#FBFBF9] p-4">
-          <p className="text-xs font-medium uppercase tracking-wide text-[#5C6070]">
-            Run-time inputs
-          </p>
-          <ul className="mt-2 space-y-1">
-            {fields.map((field) => (
-              <li key={field.key} className="text-sm text-[#14151A]">
-                <span className="font-mono text-xs">{field.key}</span> · {field.label} · {field.type}
-                {field.secret ? " · secret" : ""}
-              </li>
-            ))}
-          </ul>
-          <p className="mt-2 text-xs text-[#5C6070]">
-            Password and file values are never recorded. You will enter them when running the automation.
-          </p>
-        </div>
-      ) : null}
       </CardBody>
     </Card>
   );

@@ -105,6 +105,74 @@ async function main(): Promise<void> {
     await customPage.close();
     console.log("FLOATING OVERLAY SMOKE OK");
 
+    // A dialog that requires selecting an option before "Continue" works
+    // (e.g. "select a till, then Continue").
+    const choicePage = await session.context.newPage();
+    const choiceHtml = `<!doctype html><html><body>
+      <div id="till" role="dialog" aria-modal="true" style="position:fixed;left:30%;top:25%;width:40%;height:40%;background:#fff;border:1px solid #ccc;padding:20px;z-index:9999;">
+        <h2>Select a till</h2>
+        <label><input type="radio" name="till" /> Till 1</label>
+        <label><input type="radio" name="till" /> Till 2</label>
+        <button id="till-continue" type="button" disabled>Continue</button>
+      </div>
+      <script>
+        document.querySelectorAll('#till input[type=radio]').forEach(function(r){
+          r.addEventListener('change', function(){ document.getElementById('till-continue').disabled = false; });
+        });
+        document.getElementById('till-continue').onclick = function(){
+          window.__tillContinued = true;
+          document.getElementById('till').style.display = 'none';
+        };
+      </script>
+    </body></html>`;
+    await choicePage.goto(`data:text/html;charset=utf-8,${encodeURIComponent(choiceHtml)}`, {
+      waitUntil: "domcontentloaded",
+    });
+    const choice = await dismissObstructions(choicePage, log, "choice");
+    if (!choice.dismissed) fail("required-choice dialog was not dismissed");
+    if (!(await choicePage.locator("#till").isHidden())) fail("required-choice dialog is still visible");
+    const tillChecked = await choicePage.locator("#till input[type=radio]").first().isChecked();
+    if (!tillChecked) fail("first option was not selected");
+    const tillContinued = await choicePage.evaluate(() =>
+      Boolean((window as { __tillContinued?: boolean }).__tillContinued),
+    );
+    if (!tillContinued) fail("required-choice Continue was not clicked");
+    await choicePage.close();
+    console.log("REQUIRED CHOICE SMOKE OK");
+
+    // Same pattern, but rows are plain clickable divs (no radio/class hints) —
+    // the generic cursor:pointer row detection must still pick one.
+    const rowPage = await session.context.newPage();
+    const rowHtml = `<!doctype html><html><body>
+      <div id="till2" role="dialog" aria-modal="true" style="position:fixed;left:30%;top:25%;width:40%;height:40%;background:#fff;border:1px solid #ccc;padding:20px;z-index:9999;">
+        <h2>Select Till</h2>
+        <div id="r1" style="cursor:pointer;padding:10px;">printerAssignedTill</div>
+        <div id="r2" style="cursor:pointer;padding:10px;">TestProductFlagTill</div>
+        <button id="go2" type="button" disabled>Continue</button>
+      </div>
+      <script>
+        document.querySelectorAll('#till2 [style*="cursor"]').forEach(function(r){
+          r.addEventListener('click', function(){ document.getElementById('go2').disabled = false; });
+        });
+        document.getElementById('go2').addEventListener('click', function(){
+          window.__go2 = true;
+          document.getElementById('till2').style.display = 'none';
+        });
+      </script>
+    </body></html>`;
+    await rowPage.goto(`data:text/html;charset=utf-8,${encodeURIComponent(rowHtml)}`, {
+      waitUntil: "domcontentloaded",
+    });
+    const rowResult = await dismissObstructions(rowPage, log, "rows");
+    if (!rowResult.dismissed) fail("generic row dialog was not dismissed");
+    if (!(await rowPage.locator("#till2").isHidden())) fail("generic row dialog is still visible");
+    const rowContinued = await rowPage.evaluate(() =>
+      Boolean((window as { __go2?: boolean }).__go2),
+    );
+    if (!rowContinued) fail("generic row Continue was not clicked");
+    await rowPage.close();
+    console.log("GENERIC ROW CHOICE SMOKE OK");
+
     // The in-page live script must handle the same benign overlays while
     // leaving any human check alone.
     await page.goto(url, { waitUntil: "domcontentloaded" });

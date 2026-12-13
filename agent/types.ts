@@ -41,6 +41,8 @@ export type AgentAction =
   | "type"
   | "select"
   | "upload"
+  | "press"
+  | "hover"
   | "wait"
   | "scroll"
   | "extract"
@@ -67,6 +69,8 @@ export type ResolvedElement = {
   locator: Locator;
   layer: "saved" | "rules" | "embedding" | "llm";
   confidence: number;
+  /** The winning selector path, so it can be learned back into the step. */
+  selector?: string;
 };
 
 export type GoalRunResult = {

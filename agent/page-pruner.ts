@@ -147,17 +147,78 @@ export function prunePageInBrowser(): PruneResult {
     "[role='link']",
     "[role='tab']",
     "[role='checkbox']",
+    "[role='radio']",
+    "[role='option']",
+    "[role='menuitemradio']",
     "[role='combobox']",
     "[contenteditable='true']",
+    "[class*='ant-radio' i]",
+    "[class*='till' i]",
     "th",
+    "[class*='pagin' i] a",
+    "[class*='pagin' i] button",
+    "[class*='pagin' i] [role='button']",
+    "[class*='pagin' i] [role='link']",
+    "[class*='pagin' i] span",
+    "[class*='pagin' i] li",
+    "[aria-label*='next' i]",
+    "[aria-label*='page' i]",
   ].join(",");
 
-  const nodes = Array.from(document.querySelectorAll(SELECTOR)).slice(0, 400);
+  // Rows/lists inside open dialogs are usually plain clickable elements with no
+  // role (e.g. "Select Till" rows). Expose them so the AI can click them.
+  const ROW_SELECTOR =
+    "div, span, li, a, button, [role], [tabindex], [class*='item' i], [class*='option' i], [class*='till' i], [class*='card' i], [class*='row' i]";
+
+  function isClickableRow(element: Element): boolean {
+    const tag = element.tagName.toLowerCase();
+    return (
+      tag === "li" ||
+      element.hasAttribute("tabindex") ||
+      Boolean(element.getAttribute("role")) ||
+      window.getComputedStyle(element).cursor === "pointer"
+    );
+  }
+
+  const dialogRoots = Array.from(
+    document.querySelectorAll(
+      "[role='dialog'], [aria-modal='true'], dialog[open], [class*='modal' i], [class*='overlay' i], [class*='popup' i]",
+    ),
+  ).filter((element) => visible(element));
+
+  const dialogNodes: Element[] = [];
+  const dialogSet = new Set<Element>();
+  const pushDialog = (element: Element): void => {
+    if (dialogNodes.length >= 60 || dialogSet.has(element)) return;
+    if (element.closest("[data-thinklessly-ui]")) return;
+    dialogSet.add(element);
+    dialogNodes.push(element);
+  };
+  for (const root of dialogRoots) {
+    for (const element of Array.from(root.querySelectorAll(SELECTOR))) {
+      if (visible(element)) pushDialog(element);
+    }
+    for (const element of Array.from(root.querySelectorAll(ROW_SELECTOR))) {
+      if (!visible(element)) continue;
+      const rect = element.getBoundingClientRect();
+      if (rect.width < 60 || rect.height < 14) continue;
+      const label = textOf(element);
+      if (!label || label.length > 200) continue;
+      if (element.querySelector("li, [role='option'], [role='radio']")) continue;
+      if (!isClickableRow(element)) continue;
+      pushDialog(element);
+    }
+    if (dialogNodes.length >= 60) break;
+  }
+
+  const mainNodes = Array.from(document.querySelectorAll(SELECTOR)).slice(0, 400);
+  // Dialog contents come first so the AI sees them within the prompt limit.
+  const nodes = [...dialogNodes, ...mainNodes.filter((node) => !dialogSet.has(node))];
   const elements: PruneResult["elements"] = [];
   let index = 0;
 
   for (const element of nodes) {
-    if (elements.length >= 120) break;
+    if (elements.length >= 140) break;
     if (!visible(element)) continue;
     if (element.closest("[data-thinklessly-ui]")) continue;
     const secret = isSecret(element);

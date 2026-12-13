@@ -8,7 +8,7 @@ import { ephemeralSecretSchema } from "@shared/queue";
 import { redactSecrets } from "@shared/redact";
 import { decryptSecret } from "@shared/secrets";
 import { sendRunWebhook } from "@shared/webhook";
-import { closeSharedBrowser } from "./browser/launch";
+import { closeSharedBrowser, wipeAllProfiles } from "./browser/launch";
 import {
   applyLowPriority,
   claimNextRun,
@@ -19,6 +19,7 @@ import {
   type ClaimedRun,
   type QueueConfig,
 } from "./queue";
+import { distillFromRun } from "../agent/distiller";
 import { startRecorderServer, type RecorderServerHandle } from "./recorder/server";
 import { runAutomation } from "./runner";
 import { startScheduler } from "./scheduler";
@@ -124,6 +125,16 @@ async function processRun(run: ClaimedRun): Promise<void> {
       });
     }
 
+    // A successful AI review pass clears the pending flag so it only runs once.
+    if (result.status === "SUCCESS" && definition.aiReview?.pending) {
+      await prisma.automationVersion
+        .update({
+          where: { id: run.versionId },
+          data: { definition: toJson({ ...definition, aiReview: { pending: false } }) },
+        })
+        .catch(() => undefined);
+    }
+
     if (result.status === "FAILED") {
       const outcome = await retryOrFail(run, config.queue, result.error ?? "Run failed");
       if (outcome === "retried") {
@@ -160,6 +171,31 @@ async function processRun(run: ClaimedRun): Promise<void> {
     });
     if (finished.count === 0) {
       await prisma.run.update({ where: { id: run.id }, data: { ephemeralSecrets: null } }).catch(() => undefined);
+    }
+
+    // After a successful run, learn from it: fold in healed selectors and AI
+    // steps, and disable steps that did nothing, so future runs replay only the
+    // path that worked (the AI only returns on new instructions/errors).
+    if (result.status === "SUCCESS" && result.trace) {
+      const distilled = distillFromRun(definition, result.trace);
+      if (distilled) {
+        try {
+          await prisma.$transaction(async (tx) => {
+            const latest = await tx.automationVersion.aggregate({
+              where: { automationId: run.automationId },
+              _max: { versionNumber: true },
+            });
+            const next = (latest._max.versionNumber ?? 0) + 1;
+            const version = await tx.automationVersion.create({
+              data: { automationId: run.automationId, versionNumber: next, definition: toJson(distilled.definition) },
+            });
+            await tx.automation.update({ where: { id: run.automationId }, data: { currentVersionId: version.id } });
+          });
+          await log("info", `AI learned from this run: ${distilled.changes.join(", ")}`);
+        } catch (error) {
+          await log("warn", `Could not save learned improvements: ${errorMessage(error)}`);
+        }
+      }
     }
 
     console.log(`[worker] run ${run.id} finished with ${result.status}`);
@@ -241,6 +277,8 @@ async function main(): Promise<void> {
   };
 
   await configureDatabase();
+  // Ephemeral by default: clear any profiles a previous crash left behind.
+  await wipeAllProfiles();
   const recovered = await sweepStaleRuns(config.queue).catch(() => 0);
   if (recovered > 0) console.log(`[worker] recovered ${recovered} stale run(s) at startup`);
   applyLowPriority(config.queue);

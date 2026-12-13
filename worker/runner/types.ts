@@ -1,6 +1,7 @@
 import type { Page } from "playwright";
 import type { AutomationDefinition, Settings } from "@shared/definition";
 import type { OutputMeta } from "@shared/normalize";
+import type { RunTrace, StepTrace } from "@shared/trace";
 import type { NetworkCollector } from "../network/collector";
 
 export type RunStatus = "SUCCESS" | "FAILED" | "NEEDS_HUMAN" | "CANCELLED";
@@ -31,6 +32,8 @@ export type RunResult = {
   message?: string;
   artifacts: RunArtifactInfo[];
   timings: StepTiming[];
+  /** Per-step evidence for the distiller (heals, AI actions, outcomes). */
+  trace?: RunTrace;
 };
 
 export type RunOptions = {
@@ -43,6 +46,8 @@ export type RunOptions = {
   profileKey?: string;
   sharedBrowser?: boolean;
   blockAssets?: boolean;
+  /** Persist browser storage to disk. Default false: the run is ephemeral. */
+  keepSession?: boolean;
   shouldCancel?: () => boolean | Promise<boolean>;
 };
 
@@ -59,5 +64,7 @@ export type StepContext = {
   timeout: number;
   network?: NetworkCollector;
   networkCursor?: number;
+  /** Mutable per-step evidence; the runner records heals/AI actions into it. */
+  trace: StepTrace;
   log: (level: LogLevel, message: string, stepId?: string) => Promise<void>;
 };

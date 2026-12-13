@@ -289,43 +289,48 @@ export function DefinitionView({
                       {detail}
                     </p>
                   ) : null}
-                  {selectors.length > 0 ? (
-                    <p className="mono mt-1.5 truncate text-[12px] text-[#5C6070]">
-                      {selectors[0].kind}: {selectors[0].value}
-                      {selectors.length > 1 ? ` (+${selectors.length - 1} fallback)` : ""}
-                    </p>
-                  ) : null}
-                  {step.type === "extractStructured" ? (
-                    <pre className="code-block mt-3.5 max-h-96 overflow-auto text-[12px]">
-                      {fieldLines(step.root).join("\n")}
-                    </pre>
-                  ) : null}
-                  {step.type === "extractApi" ? (
-                    <div className="mt-3 rounded-xl border border-[#E5E4DE] bg-[#FBFBF9] p-3 text-[12px] text-[#5C6070]">
-                      <p className="mono">
-                        {step.request.method} {step.match.pathname} · {step.shape} · {step.fields.length} field(s)
+                  <details className="mt-2">
+                    <summary className="cursor-pointer text-[12px] font-medium text-[#5C6070]">
+                      Details
+                    </summary>
+                    {selectors.length > 0 ? (
+                      <p className="mono mt-1.5 truncate text-[12px] text-[#5C6070]">
+                        {selectors[0].kind}: {selectors[0].value}
+                        {selectors.length > 1 ? ` (+${selectors.length - 1} fallback)` : ""}
                       </p>
-                      {step.fields.length > 0 ? (
-                        <p className="mono mt-1 truncate">
-                          {step.fields.map((field) => field.key).join(", ")}
+                    ) : null}
+                    {step.type === "extractStructured" ? (
+                      <pre className="code-block mt-3.5 max-h-96 overflow-auto text-[12px]">
+                        {fieldLines(step.root).join("\n")}
+                      </pre>
+                    ) : null}
+                    {step.type === "extractApi" ? (
+                      <div className="mt-3 rounded-xl border border-[#E5E4DE] bg-[#FBFBF9] p-3 text-[12px] text-[#5C6070]">
+                        <p className="mono">
+                          {step.request.method} {step.match.pathname} · {step.shape} · {step.fields.length} field(s)
                         </p>
-                      ) : null}
-                    </div>
-                  ) : null}
-                  {step.type === "fill" && step.value.mode === "literal" ? (
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      <form action={convertFillToPayloadAction.bind(null, automationId, step.id)}>
-                        <button type="submit" className="btn btn-outline btn-xs">
-                          Add to payload
-                        </button>
-                      </form>
-                      <form action={convertFillToCredentialAction.bind(null, automationId, step.id)}>
-                        <button type="submit" className="btn btn-outline btn-xs">
-                          Add to credential
-                        </button>
-                      </form>
-                    </div>
-                  ) : null}
+                        {step.fields.length > 0 ? (
+                          <p className="mono mt-1 truncate">
+                            {step.fields.map((field) => field.key).join(", ")}
+                          </p>
+                        ) : null}
+                      </div>
+                    ) : null}
+                    {step.type === "fill" && step.value.mode === "literal" ? (
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <form action={convertFillToPayloadAction.bind(null, automationId, step.id)}>
+                          <button type="submit" className="btn btn-outline btn-xs">
+                            Add to payload
+                          </button>
+                        </form>
+                        <form action={convertFillToCredentialAction.bind(null, automationId, step.id)}>
+                          <button type="submit" className="btn btn-outline btn-xs">
+                            Add to credential
+                          </button>
+                        </form>
+                      </div>
+                    ) : null}
+                  </details>
                 </div>
 
                 <div className="flex shrink-0 flex-col items-end gap-2">

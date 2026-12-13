@@ -8,13 +8,12 @@ import {
   parseDefinition,
   validateFieldReferences,
   type AutomationDefinition,
-  type Step,
 } from "@shared/definition";
 import { ArrowLeftIcon } from "@/components/brand/icons";
 import { autoPayloadAction } from "@/lib/automation-field-actions";
 import { CredentialsPanel } from "@/components/automations/credentials-panel";
 import { DefinitionView } from "@/components/automations/definition-view";
-import { OutputsPanel } from "@/components/automations/outputs-panel";
+import { IntentPanel } from "@/components/automations/intent-panel";
 import { PayloadPanel } from "@/components/automations/payload-panel";
 import { RunForm } from "@/components/automations/run-form";
 import { TriggersPanel, type TriggerRow } from "@/components/automations/triggers-panel";
@@ -87,13 +86,6 @@ async function AutomationContent({ params }: { params: Promise<{ id: string }> }
     }),
   );
 
-  const extractionSteps = definition
-    ? definition.steps.filter(
-        (step): step is Extract<Step, { type: "extract" | "extractStructured" | "extractApi" }> =>
-          step.type === "extract" || step.type === "extractStructured" || step.type === "extractApi",
-      )
-    : [];
-
   return (
     <div>
       <Link
@@ -141,17 +133,18 @@ async function AutomationContent({ params }: { params: Promise<{ id: string }> }
         <>
           <div className="mt-9 grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_330px]">
             <div className="flex min-w-0 flex-col gap-6">
+              <IntentPanel automationId={automation.id} intent={definition.intent ?? ""} />
               <DefinitionView automationId={automation.id} definition={definition} />
 
               {needsAutoPayload ? (
                 <form action={autoPayloadAction.bind(null, automation.id)}>
                   <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#CFE58A] bg-[#FAFDEB] px-4 py-3.5">
                     <p className="text-sm leading-relaxed text-[#3F5A00]">
-                      Some recorded inputs are still fixed values. Move them to the payload so they
-                      can be overridden at run time.
+                      Some recorded inputs are still fixed values. Move them to the inputs so they can be
+                      overridden at run time.
                     </p>
                     <button type="submit" className="btn btn-dark btn-sm">
-                      Add recorded values to payload
+                      Add recorded values to inputs
                     </button>
                   </div>
                 </form>
@@ -163,23 +156,29 @@ async function AutomationContent({ params }: { params: Promise<{ id: string }> }
                 fields={definition.fields}
                 steps={definition.steps}
               />
-              <OutputsPanel
-                key={automation.currentVersion.id}
-                automationId={automation.id}
-                steps={extractionSteps}
-              />
-              <CredentialsPanel
-                key={`credentials-${automation.currentVersion.id}`}
-                automationId={automation.id}
-                fields={definition.fields}
-                steps={definition.steps}
-                savedSecretKeys={savedSecrets.map((secret) => secret.fieldKey)}
-              />
-              <TriggersPanel
-                automationId={automation.id}
-                triggers={triggerRows}
-                defaultTimezone={defaultTimezone}
-              />
+
+              <details className="rounded-2xl border border-[#E5E4DE] bg-white">
+                <summary className="cursor-pointer list-none px-6 py-4 text-[15px] font-semibold text-[#14151A]">
+                  Advanced settings
+                  <span className="ml-2 text-[13px] font-normal text-[#5C6070]">
+                    credentials, schedules
+                  </span>
+                </summary>
+                <div className="flex flex-col gap-6 border-t border-[#EFEEE8] p-4 sm:p-6">
+                  <CredentialsPanel
+                    key={`credentials-${automation.currentVersion.id}`}
+                    automationId={automation.id}
+                    fields={definition.fields}
+                    steps={definition.steps}
+                    savedSecretKeys={savedSecrets.map((secret) => secret.fieldKey)}
+                  />
+                  <TriggersPanel
+                    automationId={automation.id}
+                    triggers={triggerRows}
+                    defaultTimezone={defaultTimezone}
+                  />
+                </div>
+              </details>
             </div>
 
             <aside className="xl:sticky xl:top-6 xl:self-start">
@@ -198,6 +197,17 @@ async function AutomationContent({ params }: { params: Promise<{ id: string }> }
                     savedSecretKeys={savedSecrets.map((secret) => secret.fieldKey)}
                   />
                 </div>
+                <a
+                  href={`/live?automationId=${encodeURIComponent(automation.id)}&mode=debug&autostart=1&fullscreen=1`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="mt-4 inline-flex text-[13px] font-semibold text-[#C8F23B] underline underline-offset-2"
+                >
+                  Run live &amp; fix
+                </a>
+                <p className="mt-1 text-[12px] leading-[1.5] text-[#8A8E9E]">
+                  Replays the automation in front of you so you can fix a blocking step; it saves a new version.
+                </p>
               </div>
             </aside>
           </div>

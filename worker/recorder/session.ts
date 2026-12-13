@@ -4,7 +4,7 @@ import { isHttpUrl, type Field, type Step } from "@shared/definition";
 import { autoPayloadFields } from "@shared/fields";
 import { RecorderCore } from "@shared/recorder-core";
 import type { WebSocket } from "ws";
-import { openBrowser, type BrowserSession } from "../browser/launch";
+import { openBrowser, wipeProfile, type BrowserSession } from "../browser/launch";
 import { NetworkCollector } from "../network/collector";
 import { extractStructured } from "../runner/structured";
 import { resolveLocator } from "../runner/selectors";
@@ -64,7 +64,7 @@ export class RecorderSession {
   async start(): Promise<void> {
     this.browserSession = await openBrowser({
       headless: false,
-      profileKey: "recorder",
+      keepSession: false,
       viewport: null,
       extraArgs: ["--start-maximized"],
     });
@@ -158,6 +158,7 @@ export class RecorderSession {
     this.status = "stopping";
 
     await this.browserSession?.close();
+    await wipeProfile("recorder");
     this.browserSession = null;
     this.context = null;
     this.browser = null;
@@ -176,6 +177,7 @@ export class RecorderSession {
     this.status = "stopping";
     if (this.navigationTimer) clearTimeout(this.navigationTimer);
     await this.browserSession?.close();
+    await wipeProfile("recorder");
     this.browserSession = null;
     this.context = null;
     this.browser = null;

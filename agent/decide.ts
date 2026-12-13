@@ -10,7 +10,7 @@ export const DECISION_SCHEMA: JsonSchema = {
   properties: {
     action: {
       type: "string",
-      enum: ["click", "type", "select", "upload", "wait", "scroll", "extract", "done", "fail"],
+      enum: ["click", "type", "select", "upload", "press", "hover", "wait", "scroll", "extract", "done", "fail"],
     },
     element: { type: "integer", minimum: 1 },
     value: { type: "string" },
@@ -19,7 +19,7 @@ export const DECISION_SCHEMA: JsonSchema = {
 };
 
 const decisionSchema = z.object({
-  action: z.enum(["click", "type", "select", "upload", "wait", "scroll", "extract", "done", "fail"]),
+  action: z.enum(["click", "type", "select", "upload", "press", "hover", "wait", "scroll", "extract", "done", "fail"]),
   element: z.number().int().positive().optional(),
   value: z.string().max(4000).optional(),
   reason: z.string().min(1).max(200),
@@ -31,8 +31,9 @@ export function buildDecisionPrompt(input: {
   goal: string;
   prune: PruneResult;
   history: AgentStepRecord[];
+  maxElements?: number;
 }): string {
-  const elements = input.prune.elements.slice(0, MAX_ELEMENTS_IN_PROMPT);
+  const elements = input.prune.elements.slice(0, input.maxElements ?? MAX_ELEMENTS_IN_PROMPT);
   const lines = elements.map((element) => {
     const bits = [`${element.index}`, element.role || element.tag];
     if (element.name) bits.push(JSON.stringify(element.name));
@@ -68,8 +69,9 @@ export function buildDecisionPrompt(input: {
     .join("\n");
 }
 
-function fewShotBlock(): string {
-  return FEW_SHOTS.map((shot) => `USER:\n${shot.user}\nASSISTANT:\n${shot.assistant}`).join("\n\n");
+function fewShotBlock(compact = false): string {
+  const shots = compact ? FEW_SHOTS.slice(0, 3) : FEW_SHOTS;
+  return shots.map((shot) => `USER:\n${shot.user}\nASSISTANT:\n${shot.assistant}`).join("\n\n");
 }
 
 export async function decide(
@@ -80,19 +82,42 @@ export async function decide(
     history: AgentStepRecord[];
     priority?: ModelPriority;
     timeoutMs: number;
+    /** Shorter prompt for slow local models (fewer examples + elements). */
+    compact?: boolean;
   },
 ): Promise<Decision> {
-  const user = `${fewShotBlock()}\n\n---\n\n${buildDecisionPrompt(input)}`;
-  const raw = await client.request<unknown>({
-    system: AGENT_SYSTEM_PROMPT,
-    user,
-    schema: DECISION_SCHEMA,
-    priority: input.priority ?? "api",
-    timeoutMs: input.timeoutMs,
-    maxTokens: 256,
-  });
+  const user = `${fewShotBlock(input.compact)}\n\n---\n\n${buildDecisionPrompt({
+    ...input,
+    maxElements: input.compact ? 30 : undefined,
+  })}`;
+  const request = (text: string) =>
+    client.request<unknown>({
+      system: AGENT_SYSTEM_PROMPT,
+      user: text,
+      schema: DECISION_SCHEMA,
+      priority: input.priority ?? "api",
+      timeoutMs: input.timeoutMs,
+      maxTokens: 96,
+    });
 
-  const parsed = decisionSchema.safeParse(raw);
+  const needsElement = (value: unknown): boolean => {
+    if (!value || typeof value !== "object") return false;
+    const decision = value as { action?: string; element?: unknown };
+    return (
+      ["click", "type", "select", "upload", "extract", "press", "hover"].includes(decision.action ?? "") &&
+      typeof decision.element !== "number"
+    );
+  };
+
+  let parsed = decisionSchema.safeParse(await request(user));
+  if (!parsed.success || needsElement(parsed.data)) {
+    // One stricter retry: the small model sometimes omits the element index.
+    parsed = decisionSchema.safeParse(
+      await request(
+        `${user}\nIMPORTANT: reply with ONE JSON object. For click/type/select/upload/extract you MUST include the integer "element" index from the ELEMENTS list above.`,
+      ),
+    );
+  }
   if (!parsed.success) throw new Error("Model returned an invalid decision");
   const decision = parsed.data;
 
@@ -100,7 +125,10 @@ export async function decide(
   if (decision.element !== undefined && !byIndex.has(decision.element)) {
     throw new Error(`Model referenced an unknown element ${decision.element}`);
   }
-  if (["click", "type", "select", "upload", "extract"].includes(decision.action) && decision.element === undefined) {
+  if (
+    ["click", "type", "select", "upload", "extract", "press", "hover"].includes(decision.action) &&
+    decision.element === undefined
+  ) {
     throw new Error(`Action "${decision.action}" requires an element index`);
   }
   return decision;

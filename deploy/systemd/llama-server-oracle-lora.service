@@ -1,0 +1,19 @@
+[Unit]
+Description=llama.cpp llama-server (Qwen2.5-3B-Instruct Q4_K_M + LoRA)
+After=network.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/home/ubuntu/thinklessly
+# Serve the trained adapter alongside the 3B base. Train off-VM (see TRAINING.md),
+# copy the converted qwen2.5-3b-lora.gguf here, then restart this unit.
+ExecStart=/home/ubuntu/llama.cpp/build/bin/llama-server -m /home/ubuntu/thinklessly/data/models/qwen2.5-3b-instruct-q4_k_m.gguf --lora /home/ubuntu/thinklessly/data/models/qwen2.5-3b-lora.gguf --host 127.0.0.1 --port 8080 -t 2 -c 4096 --parallel 1
+Restart=always
+RestartSec=3
+MemoryMax=4G
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

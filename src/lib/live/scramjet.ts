@@ -284,6 +284,35 @@ export async function configureTransport(wispUrl: string): Promise<void> {
   }
 }
 
+/**
+ * Removes everything a live session stored: the proxy service worker, the
+ * Scramjet cookie/config database, BareMux state and live/Scramjet caches. Called
+ * when a recording ends so no cookies, auth tokens or localStorage survive.
+ */
+export async function purgeLiveState(): Promise<void> {
+  await unregisterLiveServiceWorkers().catch(() => undefined);
+  await deleteScramjetDatabase().catch(() => undefined);
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith("bare-mux")) localStorage.removeItem(key);
+    }
+  } catch {
+    // Storage may be unavailable in private mode.
+  }
+  try {
+    if ("caches" in window) {
+      const keys = await caches.keys();
+      await Promise.all(
+        keys
+          .filter((key) => key.includes("live") || key.includes("scram"))
+          .map((key) => caches.delete(key)),
+      );
+    }
+  } catch {
+    // Best effort only.
+  }
+}
+
 export function defaultWispUrl(): string {
   const secure = window.location.protocol === "https:";
   const configured = process.env.NEXT_PUBLIC_WISP_URL;

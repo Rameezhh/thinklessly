@@ -58,4 +58,44 @@ describe("intent inference (rules)", () => {
   it("returns null without a table", () => {
     expect(inferIntentRules("get orders", { ...PRUNE, tables: [] })).toBeNull();
   });
+
+  it("binds a search field and walks every page when all results are requested", () => {
+    const prune: PruneResult = {
+      ...PRUNE,
+      elements: [
+        {
+          index: 1,
+          path: "#q",
+          tag: "input",
+          role: "textbox",
+          name: "Search",
+          text: "",
+          type: "search",
+          disabled: false,
+        },
+      ],
+    };
+    const result = inferIntentRules(
+      "take ALL search results on every page for whatever I type in search",
+      prune,
+      { network: [] },
+    );
+    expect(result).not.toBeNull();
+    if (!result || result.intent.type !== "fetch_data") return;
+    expect(result.intent.input_bindings[0]).toMatchObject({ field: "search_term" });
+    expect(result.intent.pagination.mode).toBe("until_exhausted");
+    expect(result.field?.key).toBe("search_term");
+  });
+
+  it("prefers a captured API endpoint when a large list response exists", () => {
+    const body = {
+      data: { products: Array.from({ length: 5 }, (_, index) => ({ id: index, title: `p${index}` })) },
+    };
+    const result = inferIntentRules("get the orders", PRUNE, {
+      network: [{ method: "GET", url: "https://shop.test/api/orders?page=1", status: 200, body }],
+    });
+    expect(result?.intent.type).toBe("fetch_data");
+    if (result?.intent.type !== "fetch_data") return;
+    expect(result.intent.api).toMatchObject({ method: "GET", pathname: "/api/orders" });
+  });
 });

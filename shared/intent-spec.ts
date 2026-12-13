@@ -44,10 +44,40 @@ export const intentSortSchema = z.object({
 export type IntentSort = z.infer<typeof intentSortSchema>;
 
 export const paginationSchema = z.object({
-  mode: z.enum(["next_button", "infinite", "none"]).default("none"),
-  max_pages: z.number().int().min(1).max(50).default(1),
+  // `until_exhausted` keeps clicking next until there are no more pages (capped
+  // for safety) instead of stopping at a fixed count.
+  mode: z.enum(["next_button", "infinite", "none", "until_exhausted"]).default("none"),
+  max_pages: z.number().int().min(1).max(200).default(1),
 });
 export type IntentPagination = z.infer<typeof paginationSchema>;
+
+/**
+ * Binds a run-time input field to a control on the page (usually a search box).
+ * Before fetching, the field value is typed into the control and the search is
+ * submitted, so the same automation works for any value the user supplies.
+ */
+export const intentInputBindingSchema = z.object({
+  field: z
+    .string()
+    .min(1)
+    .max(60)
+    .regex(/^[a-z][a-z0-9_]*$/, "Binding field must be snake_case (a-z, 0-9, _)"),
+  selectors: z.array(selectorSchema).min(1).max(10),
+  submit: z.array(selectorSchema).max(10).default([]),
+});
+export type IntentInputBinding = z.infer<typeof intentInputBindingSchema>;
+
+/**
+ * Optional API endpoint hint. When set and the run observes a matching response,
+ * rows are read from the JSON (API-first) instead of scraping the DOM.
+ */
+export const intentApiSchema = z.object({
+  method: z.string().min(1).max(10),
+  pathname: z.string().max(2000),
+  origin: z.string().max(300).optional(),
+  query: z.record(z.string(), z.string()).default({}),
+});
+export type IntentApi = z.infer<typeof intentApiSchema>;
 
 const sourceSchema = z.object({
   selectors: z.array(selectorSchema).min(1),
@@ -62,6 +92,8 @@ const fetchBase = {
   sort: intentSortSchema.optional(),
   limit: z.number().int().min(1).max(2000).default(100),
   pagination: paginationSchema.default({ mode: "none", max_pages: 1 }),
+  input_bindings: z.array(intentInputBindingSchema).max(10).default([]),
+  api: intentApiSchema.optional(),
   output_schema: z.record(z.string(), z.unknown()).default({}),
 };
 

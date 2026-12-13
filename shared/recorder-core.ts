@@ -101,6 +101,37 @@ export class RecorderCore {
     return { step: merged, updated: !isNew };
   }
 
+  /**
+   * Registers a run-time input field (for example the search term an intent
+   * binds to). Returns the resolved snake_case key. Deduplicates by key.
+   */
+  addField(input: {
+    key?: string;
+    label: string;
+    type: Field["type"];
+    secret?: boolean;
+    required?: boolean;
+  }): string {
+    const fallback = input.type === "file" ? "upload_file" : "value";
+    const base = fieldKeyBase(input.key || input.label, fallback);
+    if (this.fields.some((field) => field.key === base)) return base;
+
+    let key = base;
+    let suffix = 2;
+    while (this.fields.some((field) => field.key === key)) {
+      key = `${base}_${suffix}`;
+      suffix += 1;
+    }
+    this.fields.push({
+      key,
+      label: safeLabel(input.label) || "Input",
+      type: input.type,
+      secret: input.secret ?? false,
+      required: input.required ?? true,
+    });
+    return key;
+  }
+
   /** Pushes an already-built step (for example an API capture) and tracks it. */
   pushCapture(step: NewStep, selectionId?: string): PushResult | null {
     const pushed = this.pushStep(step);

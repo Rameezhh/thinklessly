@@ -41,7 +41,7 @@ export const pruneResultSchema = z.object({
 
 export const agentHistorySchema = z.object({
   step: z.number().int().nonnegative(),
-  action: z.enum(["click", "type", "select", "upload", "wait", "scroll", "extract", "done", "fail"]),
+  action: z.enum(["click", "type", "select", "upload", "press", "hover", "wait", "scroll", "extract", "done", "fail"]),
   element: z.number().int().positive().optional(),
   layer: z.string().max(40),
   verified: z.boolean(),
@@ -55,8 +55,19 @@ export const decideBodySchema = z.object({
   sessionId: z.string().max(120).optional(),
 });
 
+export const networkSampleSchema = z.object({
+  method: z.string().max(10).default("GET"),
+  url: z.string().min(1).max(4000),
+  status: z.number().int().optional(),
+  body: z.unknown().optional(),
+});
+
 export const intentBodySchema = z.object({
   goal: z.string().min(1).max(2000),
   prune: pruneResultSchema,
   sessionId: z.string().max(120).optional(),
+  /** Recorded steps, used only as context to infer the intent. */
+  steps: z.array(z.unknown()).max(300).default([]),
+  /** Sanitized network responses so the intent can prefer an API source. */
+  network: z.array(networkSampleSchema).max(60).default([]),
 });
