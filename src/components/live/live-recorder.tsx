@@ -499,7 +499,7 @@ export function LiveRecorder({
 
     const target = `/live?url=${encodeURIComponent(parsed.toString())}&name=${encodeURIComponent(
       name.trim(),
-    )}&autostart=1&fullscreen=1`;
+    )}&fullscreen=1`;
     const win = window.open(target, "_blank");
     if (!win) {
       router.push(target);

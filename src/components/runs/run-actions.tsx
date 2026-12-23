@@ -10,7 +10,7 @@ export function RunActions({ runId, automationId }: { runId: string; automationI
 
   const liveFixHref = `/live?automationId=${encodeURIComponent(
     automationId,
-  )}&mode=debug&autostart=1&fullscreen=1`;
+  )}&mode=debug&fullscreen=1`;
 
   function rerun() {
     setError(null);

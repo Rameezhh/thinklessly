@@ -1,5 +1,6 @@
 import { CheckCircleIcon } from "@/components/brand/icons";
 import { Reveal } from "@/components/marketing/reveal";
+import { appUrl } from "@/lib/app-url";
 
 const bullets = [
   "API keys are hashed and shown once",
@@ -47,12 +48,12 @@ export function Developers() {
             </div>
             <pre className="mono m-0 overflow-x-auto whitespace-pre-wrap p-6 text-[13px] leading-[1.8] text-[#D5D8E2]">
               <span className="text-[#C8F23B]">curl</span>
-              {` -X POST https://app.thinklessly.com/api/v1/automations/<automation-id>/runs \\\n  -H "Authorization: Bearer wtm_..." \\\n  -H "Content-Type: application/json" \\\n  -H "Idempotency-Key: order-123" \\\n  -d '{"inputs":{},"secrets":{}}'\n\n`}
+              {` -X POST ${appUrl()}/api/v1/automations/<automation-id>/runs \\\n  -H "Authorization: Bearer wtm_..." \\\n  -H "Content-Type: application/json" \\\n  -H "Idempotency-Key: order-123" \\\n  -d '{"inputs":{},"secrets":{}}'\n\n`}
               <span className="text-[#7C8092]">
                 {"# fetch the result, waiting up to 30 seconds\n"}
               </span>
               <span className="text-[#C8F23B]">curl</span>
-              {` -H "Authorization: Bearer wtm_..." \\\n  "https://app.thinklessly.com/api/v1/runs/<run-id>?wait=30"`}
+              {` -H "Authorization: Bearer wtm_..." \\\n  "${appUrl()}/api/v1/runs/<run-id>?wait=30"`}
             </pre>
           </div>
         </Reveal>

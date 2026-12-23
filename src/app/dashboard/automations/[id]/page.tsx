@@ -198,7 +198,7 @@ async function AutomationContent({ params }: { params: Promise<{ id: string }> }
                   />
                 </div>
                 <a
-                  href={`/live?automationId=${encodeURIComponent(automation.id)}&mode=debug&autostart=1&fullscreen=1`}
+                  href={`/live?automationId=${encodeURIComponent(automation.id)}&mode=debug&fullscreen=1`}
                   target="_blank"
                   rel="noreferrer"
                   className="mt-4 inline-flex text-[13px] font-semibold text-[#C8F23B] underline underline-offset-2"
