@@ -14,6 +14,7 @@ import { Card, CardBody, CardDescription, CardFooter, CardHeader, CardTitle } fr
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input, Label } from "@/components/ui/input";
 import { FieldAddForm } from "./field-add-form";
+import { appUrl } from "@/lib/app-url";
 
 const initialState: FieldPanelState = {};
 
@@ -76,7 +77,7 @@ export function PayloadPanel({
   const payloadJson = JSON.stringify(payload, null, 2);
   const endpoint = `/api/v1/automations/${automationId}/runs`;
   const curl = [
-    `curl -X POST http://localhost:3000${endpoint} \\`,
+    `curl -X POST ${appUrl()}${endpoint} \\`,
     `  -H "Authorization: Bearer wtm_..." \\`,
     `  -H "Content-Type: application/json" \\`,
     `  -H "Idempotency-Key: order-123" \\`,

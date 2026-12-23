@@ -1,16 +1,18 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { aiFixAndRerunAction, rerunAction } from "@/lib/run-actions";
+import { aiFixApplyAction, aiFixProposeAction, rerunAction } from "@/lib/run-actions";
 
 export function RunActions({ runId, automationId }: { runId: string; automationId: string }) {
   const [instruction, setInstruction] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [proposal, setProposal] = useState<{proposal:string;summary:string}|null>(null);
+  const [saved, setSaved] = useState<string|null>(null);
   const [pending, startTransition] = useTransition();
 
   const liveFixHref = `/live?automationId=${encodeURIComponent(
     automationId,
-  )}&mode=debug&autostart=1&fullscreen=1`;
+  )}&mode=debug&fullscreen=1`;
 
   function rerun() {
     setError(null);
@@ -21,10 +23,19 @@ export function RunActions({ runId, automationId }: { runId: string; automationI
   }
 
   function fixAndRerun() {
-    setError(null);
+    setError(null); setSaved(null);
     startTransition(async () => {
-      const result = await aiFixAndRerunAction(runId, instruction);
+      const result = await aiFixProposeAction(runId, instruction);
       if (result?.error) setError(result.error);
+      else if (result.proposal) setProposal({ proposal: result.proposal, summary: result.summary ?? "" });
+    });
+  }
+  function approve() {
+    if (!proposal) return;
+    startTransition(async () => {
+      const result = await aiFixApplyAction(runId, proposal.proposal);
+      if (result?.error) setError(result.error);
+      else { setSaved(result.summary ?? "Saved."); setProposal(null); }
     });
   }
 
@@ -63,10 +74,19 @@ export function RunActions({ runId, automationId }: { runId: string; automationI
           disabled={pending}
           className="btn btn-outline btn-sm shrink-0"
         >
-          {pending ? "Working..." : "Ask AI to fix & re-run"}
+          {pending ? "Working..." : "Ask AI to propose fix"}
         </button>
       </div>
 
+      {proposal ? (
+        <div className="mt-3 rounded-xl border border-[#E5E4DE] bg-white px-3 py-2 text-sm">
+          <p className="font-semibold">AI proposal - review before saving</p>
+          <pre className="mt-1 whitespace-pre-wrap text-[13px]">{proposal.summary}</pre>
+          <p className="mt-1 text-[12px] text-[#5C6070]">Approving saves a new version only. It will not re-run automatically. Previous version stays for rollback.</p>
+          <button type="button" onClick={approve} disabled={pending} className="btn btn-dark btn-sm mt-2">Approve &amp; save</button>
+        </div>
+      ) : null}
+      {saved ? <p className="mt-3 text-sm">{saved}</p> : null}
       {error ? (
         <p role="alert" className="mt-3 rounded-xl border border-[#F2C5C0] bg-[#FDE8E6] px-3 py-2 text-sm text-[#B42318]">
           {error}
