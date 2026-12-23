@@ -13,7 +13,15 @@ import { editDefinitionWithAI } from "@agent/edit-planner";
 import { findAutomation, findRun } from "./ownership";
 import { requireUser } from "./session";
 
-export type RunActionState = { error?: string };
+export type RunActionState = { error?: string; proposal?: string; summary?: string; saved?: boolean };
+
+function diffSummary(before: AutomationDefinition, after: AutomationDefinition): string {
+  const b = new Map(before.steps.map((s,i)=>[s.id, `${i+1}:${s.type}:${s.label??""}:${JSON.stringify(s)}`]));
+  const changes: string[] = [];
+  after.steps.forEach((s,i)=>{ const prev=b.get(s.id); const cur=`${i+1}:${s.type}:${s.label??""}:${JSON.stringify(s)}`; if(!prev) changes.push(`Added step ${i+1} (${s.type})`); else if(prev!==cur) changes.push(`Changed step ${i+1} (${s.type}${s.label?` ${s.label}`:""})`); });
+  before.steps.forEach((s,i)=>{ if(!after.steps.some(x=>x.id===s.id)) changes.push(`Removed step ${i+1} (${s.type})`); });
+  return changes.length ? changes.join("\n") : "No step changes detected.";
+}
 
 const idSchema = z.string().min(1);
 const instructionSchema = z.string().max(4000);
@@ -91,10 +99,9 @@ export async function rerunAction(runId: string): Promise<RunActionState> {
 }
 
 /**
- * Asks the AI (deterministic rules) to fix the automation from the run error and
- * the failing step, saves a new version, then runs it again.
+ * Asks AI to propose a fix. Human must approve diff before save; never auto re-runs.
  */
-export async function aiFixAndRerunAction(
+export async function aiFixProposeAction(
   runId: string,
   instruction: string,
 ): Promise<RunActionState> {
@@ -140,23 +147,20 @@ export async function aiFixAndRerunAction(
     fixedDefinition = edited.definition;
   }
 
-  try {
-    await saveVersion(automation.id, fixedDefinition);
-  } catch {
-    return { error: "Could not save the fix. Please try again." };
-  }
+  // P0 safe AI: propose only. No save, no re-run until human approves diff.
+  return { proposal: JSON.stringify(fixedDefinition), summary: diffSummary(definition, fixedDefinition) };
+}
 
-  const inputs = fromJson<Record<string, unknown>>(run.inputs ?? "{}", {});
-  let newRunId: string;
-  try {
-    const created = await enqueueRun({ automationId: run.automationId, inputs, triggerSource: "MANUAL" });
-    newRunId = created.id;
-  } catch (error) {
-    revalidatePath(`/dashboard/runs/${runId}`);
-    return { error: teamBlockedMessage(error) ?? "Fix saved, but the run could not be queued." };
-  }
-
-  revalidatePath(`/dashboard/automations/${automation.id}`);
-  revalidatePath("/dashboard");
-  redirect(`/dashboard/runs/${newRunId}`);
+/** Applies a human-approved AI proposal as a new version. Never auto re-runs; previous version remains for rollback. */
+export async function aiFixApplyAction(runId: string, proposal: string): Promise<RunActionState> {
+  const user = await requireUser();
+  if (!idSchema.safeParse(runId).success || typeof proposal !== "string" || proposal.length > 1_000_000) return { error: "Invalid proposal." };
+  const run = await findRun(user.teamId, runId);
+  if (!run) return { error: "Run not found." };
+  let definition: AutomationDefinition;
+  try { definition = parseDefinition(JSON.parse(proposal)); } catch { return { error: "Proposal is invalid." }; }
+  try { await saveVersion(run.automationId, definition); } catch { return { error: "Could not save the approved fix." }; }
+  revalidatePath(`/dashboard/automations/${run.automationId}`);
+  revalidatePath(`/dashboard/runs/${runId}`);
+  return { saved: true, summary: "Approved fix saved as a new version. It was not re-run automatically." };
 }

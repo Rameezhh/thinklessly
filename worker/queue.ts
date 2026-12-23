@@ -1,5 +1,6 @@
 import { setPriority } from "node:os";
 import { prisma } from "@shared/db";
+import { isRetryableError } from "@shared/retry-classify";
 
 export type QueueConfig = {
   maxAttempts: number;
@@ -108,7 +109,7 @@ export async function retryOrFail(
   config: QueueConfig,
   reason: string,
 ): Promise<"retried" | "failed"> {
-  if (run.attempt + 1 < config.maxAttempts) {
+  if (isRetryableError(reason) && run.attempt + 1 < config.maxAttempts) {
     const updated = await prisma.run.updateMany({
       where: { id: run.id, status: "RUNNING" },
       data: {

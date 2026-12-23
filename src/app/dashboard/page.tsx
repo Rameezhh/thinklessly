@@ -7,6 +7,7 @@ import { PageLoading } from "@/components/dashboard/page-loading";
 import { StatusPill } from "@/components/ui/status-pill";
 import { formatDateTime } from "@/lib/format";
 import { requireUser } from "@/lib/session";
+import { runMetrics, sinceDays } from "@shared/metrics";
 
 export const metadata: Metadata = {
   title: "Dashboard",
@@ -23,7 +24,8 @@ export default function DashboardPage() {
 async function DashboardContent() {
   const user = await requireUser();
 
-  const [automationCount, recentRuns] = await Promise.all([
+  const since30 = sinceDays(30);
+  const [automationCount, recentRuns, metricRuns] = await Promise.all([
     prisma.automation.count({ where: { teamId: user.teamId } }),
     prisma.run.findMany({
       where: { teamId: user.teamId },
@@ -31,10 +33,15 @@ async function DashboardContent() {
       take: 5,
       include: { automation: { select: { id: true, name: true } } },
     }),
+    prisma.run.findMany({
+      where: { teamId: user.teamId, createdAt: { gte: since30 } },
+      select: { status: true, createdAt: true, startedAt: true, finishedAt: true, error: true },
+    }),
   ]);
+  const metrics = runMetrics(metricRuns);
 
-  const successCount = recentRuns.filter((run) => run.status === "SUCCESS").length;
-  const successRate = recentRuns.length ? Math.round((successCount / recentRuns.length) * 100) : null;
+  const successCount = metrics.last30.succeeded;
+  const successRate = metrics.last30.rate;
   const bars = recentRuns.length
     ? recentRuns.map((run) =>
         run.status === "SUCCESS" ? "#C8F23B" : run.status === "FAILED" ? "#FF6B5E" : "#8A8E9E",
@@ -86,7 +93,7 @@ async function DashboardContent() {
               {successRate === null ? "—" : `${successRate}%`}
             </span>
             <span className="text-[13px] text-[#A3A7B5]">
-              {recentRuns.length ? "last 5 runs" : "no runs yet"}
+              {metrics.last30.total ? `last 30 days (${metrics.last30.total} finished) · 7d ${metrics.last7.rate ?? "—"}%` : "no finished runs in 30 days"}
             </span>
           </div>
           <div
@@ -94,7 +101,7 @@ async function DashboardContent() {
             role="img"
             aria-label={
               recentRuns.length
-                ? `Last ${recentRuns.length} runs: ${successCount} succeeded, ${recentRuns.length - successCount} not successful`
+                ? `Last 30 days: ${successCount} succeeded of ${metrics.last30.total} finished runs`
                 : "No runs yet"
             }
           >

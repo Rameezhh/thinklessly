@@ -5,6 +5,7 @@ import {
   type Field,
   type Step,
 } from "./definition";
+import { isSensitiveField, isSensitiveLabel } from "./sensitive";
 
 export type FillStep = Extract<Step, { type: "fill" }>;
 export type SelectStep = Extract<Step, { type: "select" }>;
@@ -27,7 +28,7 @@ export type CreateFieldResult = {
 
 export function createField(fields: Field[], input: NewFieldInput): CreateFieldResult {
   const key = uniqueFieldKey(input.key || input.label, fields.map((field) => field.key));
-  const secret = input.secret ?? false;
+  const secret = input.secret ?? isSensitiveField({key:input.key,label:input.label,type:input.type});
   const field: Field = {
     key,
     label: input.label,
@@ -82,7 +83,13 @@ export function markFieldSecret(fields: Field[], key: string): Field[] {
 }
 
 export function setFieldDefault(fields: Field[], key: string, value: Field["defaultValue"]): Field[] {
-  return fields.map((field) => (field.key === key ? { ...field, defaultValue: value } : field));
+  return fields.map((field) =>
+    field.key === key
+      ? isSensitiveField(field)
+        ? { ...field, secret: true, required: true, defaultValue: undefined }
+        : { ...field, defaultValue: value }
+      : field,
+  );
 }
 
 export type ConvertOptions = {
@@ -99,6 +106,9 @@ export function inferPayloadFieldType(label: string | undefined): Field["type"] 
 }
 
 export function fillToPayload(fields: Field[], step: FillStep, options: ConvertOptions = {}): FieldChange {
+  if (isSensitiveLabel(options.label, options.key, step.label, step.id)) {
+    return fillToCredential(fields, step, options);
+  }
   if (step.value.mode === "field") {
     return { fields, step };
   }
@@ -225,6 +235,11 @@ export function autoPayloadFields(fields: Field[], steps: Step[]): AutoPayloadRe
   walkSteps(steps, (step) => {
     if (step.type === "fill" && step.value.mode === "literal") {
       if (step.value.text.length === 0) return;
+      if (isSensitiveLabel(step.label, step.id)) {
+        const cred = fillToCredential(nextFields, step);
+        nextFields = cred.fields; nextSteps = updateStepById(nextSteps, step.id, () => cred.step);
+        fieldsChanged = true; stepsChanged = true; return;
+      }
       const ensured = ensurePayloadField(
         nextFields,
         step.label ?? step.id,
